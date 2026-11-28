@@ -7,7 +7,10 @@ from itertools import chain, repeat
 
 import pytest
 
-from smaug.ingestion.application.validation import IngestionValidationService
+from smaug.ingestion.application.validation import (
+    IngestionValidationService,
+    RunValidationReporter,
+)
 from smaug.ingestion.domain.runs import ParserIdentity
 from smaug.ingestion.domain.validation import (
     BatchValidationStatus,
@@ -67,3 +70,20 @@ async def test_accepted_batch_cannot_be_approved() -> None:
         ValueError, match="only quarantined validation reports can be approved"
     ):
         await service.approve(report.report_id, "not needed")
+
+
+async def test_run_reporter_persists_evidence_and_approval_is_idempotent() -> None:
+    service = IngestionValidationService(FakeIngestionValidationRepository())
+    reporter = RunValidationReporter(service, "collection-1")
+    validation = _validation(rejected=True)
+
+    await reporter.record(validation)
+
+    assert await service.recent(run_id="different-run") == ()
+    (record,) = await service.recent(run_id="collection-1")
+    assert record.validation == validation
+    assert record.recorded_at.tzinfo is UTC
+    approved = await service.approve(record.report_id, "verified")
+    assert await service.approve(record.report_id, "duplicate approval") == approved
+    with pytest.raises(LookupError, match="missing-report"):
+        await service.approve("missing-report", "verified")

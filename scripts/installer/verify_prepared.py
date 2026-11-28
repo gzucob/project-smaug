@@ -13,7 +13,10 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from smoke import port, request
+if __package__:
+    from .installation_regression import port, request
+else:
+    from installation_regression import port, request
 
 DOCKER = ["docker"]
 UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}

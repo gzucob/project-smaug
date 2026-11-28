@@ -1,12 +1,15 @@
 """Offline onboarding and read-only service diagnostics over MCP contracts."""
 
+import sys
 from pathlib import Path
+from typing import cast
 
 import httpx
 import pytest
 from mcp import Client
 from mcp.types import TextResourceContents
 from pydantic import JsonValue
+from scripts import render_setup_guide as guide_script
 
 from smaug.entrypoints.mcp import create_server
 from smaug.shared.config import Settings
@@ -87,6 +90,53 @@ def test_documentation_uses_the_packaged_setup_guide() -> None:
         document = (docs / name).read_text("utf-8")
         generated = document.split(README_START, 1)[1].split(README_END, 1)[0]
         assert generated.strip() == expected.strip()
+
+
+def test_documentation_tool_repairs_stale_generated_sections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    source = "# Header\n" + README_START + "\nstale\n" + README_END + "\n# Notes\n"
+    paths = [docs / "installation.md", docs / "mcp.md"]
+    for path in paths:
+        path.write_text(source, encoding="utf-8")
+    monkeypatch.setattr(
+        guide_script, "__file__", str(tmp_path / "scripts" / "guide.py")
+    )
+
+    monkeypatch.setattr(sys, "argv", ["render_setup_guide.py", "--check"])
+    with pytest.raises(SystemExit) as stale:
+        guide_script.main()
+    assert stale.value.code == 1
+    assert all(path.read_text("utf-8") == source for path in paths)
+
+    monkeypatch.setattr(sys, "argv", ["render_setup_guide.py"])
+    guide_script.main()
+    for path in paths:
+        document = path.read_text("utf-8")
+        assert "stale" not in document.splitlines()
+        assert document.startswith("# Header\n" + README_START)
+        assert document.endswith(README_END + "\n# Notes\n")
+
+    monkeypatch.setattr(sys, "argv", ["render_setup_guide.py", "--check"])
+    guide_script.main()
+    paths[1].write_text("# No generated section\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="markers are missing"):
+        guide_script.main()
+
+    monkeypatch.setattr(
+        guide_script, "render_setup_guide", lambda: "Missing MCP heading"
+    )
+    with pytest.raises(ValueError, match="MCP setup guide section is missing"):
+        guide_script.main()
+
+
+def test_packaged_guide_rejects_invalid_platform_and_edition() -> None:
+    with pytest.raises(ValueError, match="Unsupported setup platform"):
+        render_setup_guide(cast("SetupPlatform", "freebsd"))
+    with pytest.raises(ValueError, match="Unsupported setup edition"):
+        render_setup_guide(edition=cast("SetupEdition", "mcp"))
 
 
 @pytest.mark.parametrize(

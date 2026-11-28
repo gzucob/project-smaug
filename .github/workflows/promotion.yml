@@ -1,0 +1,120 @@
+name: Validate main promotion
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-promotion-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  intent:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.intent.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate promotion request
+        id: intent
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .pull_request | .base.ref == "main" and .head.ref == "develop"
+            and .head.repo.full_name == $repo' "$GITHUB_EVENT_PATH" >/dev/null
+          intent=$(jq -c '.pull_request' "$GITHUB_EVENT_PATH" | jq -ce -f scripts/quality/promotion_intent.jq)
+          jq -r '"mode=" + .mode' <<< "$intent" >> "$GITHUB_OUTPUT"
+          jq -r '.reason | select(length > 0)' <<< "$intent" >> "$GITHUB_STEP_SUMMARY"
+
+  regressions:
+    needs: intent
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: ${{ needs.intent.outputs.mode == 'release' }}
+
+  approval:
+    needs: [intent, regressions]
+    if: needs.intent.outputs.mode == 'no-release'
+    environment: main-no-release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Require the repository owner's manual approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] || {
+            echo 'Request a new promotion run to obtain a fresh manual approval.'
+            exit 1
+          }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e 'any(.[]; .state == "approved" and .user.login == "gzucob"
+              and any(.environments[]; .name == "main-no-release"))'
+
+  packages:
+    needs: [intent, regressions]
+    if: needs.intent.outputs.mode == 'release'
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    uses: ./.github/workflows/release-candidate.yml
+
+  gate:
+    name: Main promotion
+    needs: [intent, regressions, approval, packages]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    env:
+      MODE: ${{ needs.intent.outputs.mode }}
+      INTENT: ${{ needs.intent.result }}
+      REGRESSIONS: ${{ needs.regressions.result }}
+      APPROVAL: ${{ needs.approval.result }}
+      PACKAGES: ${{ needs.packages.result }}
+      VERSION: ${{ needs.packages.outputs.version }}
+      BACKEND: ${{ needs.packages.outputs.backend }}
+      FRONTEND: ${{ needs.packages.outputs.frontend }}
+      SNAPSHOT: ${{ vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
+    steps:
+      - name: Require checks for the selected promotion
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$INTENT" == success && "$REGRESSIONS" == success ]]
+          case "$MODE" in
+            release) [[ "$PACKAGES" == success && "$APPROVAL" == skipped ]] ;;
+            no-release) [[ "$APPROVAL" == success && "$PACKAGES" == skipped ]] ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+      - name: Record the validated candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          tree=$(git rev-parse 'HEAD^{tree}')
+          reason=$(jq -c '.pull_request' "$GITHUB_EVENT_PATH" |
+            jq -ce -f scripts/quality/promotion_intent.jq | jq -r '.reason')
+          jq -n --arg mode "$MODE" --arg tree "$tree" --arg tested "$GITHUB_SHA" \
+            --arg version "$VERSION" --arg backend "$BACKEND" --arg frontend "$FRONTEND" \
+            --arg snapshot "$SNAPSHOT" --arg reason "$reason" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --slurpfile event "$GITHUB_EVENT_PATH" \
+            '{mode:$mode, tree:$tree, tested:$tested, version:$version, backend:$backend,
+              frontend:$frontend, snapshot:$snapshot, reason:$reason, run:$run, attempt:$attempt,
+              pr:$event[0].pull_request.number, head:$event[0].pull_request.head.sha,
+              base:$event[0].pull_request.base.sha}' > "$RUNNER_TEMP/promotion.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: promotion-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/promotion.json
+          retention-days: 7
+          if-no-files-found: error

@@ -263,6 +263,67 @@ async def test_missing_rows_never_publish_a_partial_series(tmp_path: Path) -> No
     assert archive._years == {}
 
 
+async def test_prefetch_retries_a_missing_mirror_row_on_the_next_read(
+    tmp_path: Path,
+) -> None:
+    source = FrozenSources()
+    tape = frozen_files(tmp_path)[-1]
+    await source.add(tape)
+    missing = source.rows.documents.pop(2)
+    archive = MongoCotahistArchive(source.reader())
+
+    with pytest.raises(ValueError, match="between 1 and 3"):
+        await archive.preload(concurrency=4)
+    await archive.preload(concurrency=1)
+    with pytest.raises(SourceMalformedError, match="incomplete_mirrored_member"):
+        await archive.year(2015)
+
+    source.rows.documents.append(missing)
+    expected = _reduce(tape)
+    await archive.preload(concurrency=1)
+    source.rows.documents.clear()
+    assert await archive.year(2015) == expected
+
+
+async def test_the_price_mirror_requires_one_identified_tape_member(
+    tmp_path: Path,
+) -> None:
+    source = FrozenSources()
+    await source.add(frozen_files(tmp_path)[-1])
+    source.archives.documents[0]["member_counts"]["second-member.TXT"] = 1
+    archive = MongoCotahistArchive(source.reader())
+
+    with pytest.raises(SourceMalformedError, match="ambiguous_mirrored_cotahist:2015"):
+        await archive.year(2015)
+
+
+async def test_price_mirror_merges_cursor_batches_and_rejects_a_malformed_spot_row(
+    tmp_path: Path,
+) -> None:
+    lines = Path("tests/fixtures/cotahist_sample.txt").read_text("latin-1").splitlines()
+    rows = lines[1:-1] * 500
+    trailer = lines[-1][:31] + f"{len(rows) + 2:011d}" + lines[-1][42:]
+    tape = tmp_path / "COTAHIST_A2015.ZIP"
+    with zipfile.ZipFile(tape, "w") as archive:
+        archive.writestr("COTAHIST_A2015.TXT", "\n".join([lines[0], *rows, trailer]))
+    source = FrozenSources()
+    await source.add(tape)
+
+    expected = _reduce(tape)
+    assert expected
+    assert await MongoCotahistArchive(source.reader()).year(2015) == expected
+
+    spot = next(
+        document["fields"]
+        for document in source.rows.documents
+        if document["fields"]["TIPREG"] == "01"
+        and document["fields"]["TPMERC"] == "010"
+    )
+    spot["PREULT"] = "broken"
+    with pytest.raises(SourceMalformedError, match="malformed_mirrored_cotahist:2015"):
+        await MongoCotahistArchive(source.reader()).year(2015)
+
+
 async def test_republication_is_pinned_for_the_whole_run(tmp_path: Path) -> None:
     source = FrozenSources()
     files = frozen_files(tmp_path)

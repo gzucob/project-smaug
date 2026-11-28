@@ -4,6 +4,10 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
+import httpx
+import pytest
+
+from smaug.analysis.application.read_summaries import ReadAnalysisSummariesUseCase
 from smaug.analysis.domain.entities import (
     VIEW_CLOSED_YEAR,
     VIEW_TTM,
@@ -31,6 +35,8 @@ from smaug.analysis.domain.indicators import (
     indicator_names,
     public_indicator_names,
 )
+from smaug.analysis.domain.summary import AnalysisSummary
+from smaug.entrypoints import api
 from smaug.entrypoints.api import IndicatorsResponse, _to_response
 from smaug.portfolio.domain.share_classes import (
     PerShareClass,
@@ -40,6 +46,56 @@ from smaug.portfolio.domain.share_classes import (
     TickerCodeEvidence,
 )
 from smaug.portfolio.domain.taxonomy import Classification
+
+
+async def test_summary_api_only_exposes_persisted_ranking_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class SummaryReader:
+        async def all_latest(self) -> list[AnalysisSummary]:
+            return [
+                AnalysisSummary(
+                    ticker="PETR4",
+                    reference_date=date(2025, 12, 31),
+                    classification=Classification("Petróleo", None, None),
+                    issuer="Petroleo Teste S.A.",
+                    listing_segment="nivel_2",
+                    price=Decimal("19.25"),
+                    price_as_traded=Decimal("38.50"),
+                    market_cap=Decimal("300000000000.00"),
+                    roe=None,
+                    dividend_yield=Decimal("0.078"),
+                    pe_basic=None,
+                )
+            ]
+
+    monkeypatch.setattr(
+        api, "_summaries", ReadAnalysisSummariesUseCase(SummaryReader())
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=api.app), base_url="http://test"
+    ) as client:
+        response = await client.get("/analysis/summary")
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "ticker": "PETR4",
+            "view": "ttm_live",
+            "reference_date": "2025-12-31",
+            "classification": {"setor": "Petróleo", "subsetor": None, "segmento": None},
+            "issuer": "Petroleo Teste S.A.",
+            "price": "19.25",
+            "price_as_traded": "38.50",
+            "governance": {"listing_segment": "nivel_2"},
+            "indicators": {
+                "market_cap": "300000000000.00",
+                "roe": None,
+                "dividend_yield": "0.078",
+                "pe_basic": None,
+            },
+        }
+    ]
 
 
 def _analysis(view: AnalysisView) -> TickerAnalysis:

@@ -4,14 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
 func dispatchNativeLauncher(args []string) (bool, error) {
-	if runtime.GOOS != "windows" {
-		return false, nil
-	}
 	executable, err := os.Executable()
 	if err != nil {
 		return false, err
@@ -48,7 +44,7 @@ func dispatchNativeLauncher(args []string) (bool, error) {
 }
 
 func (m *Manager) nativeLauncher() error {
-	if runtime.GOOS != "windows" || exists(m.file("smaugctl.exe")) {
+	if exists(m.file("smaugctl.exe")) {
 		return nil
 	}
 	var state State

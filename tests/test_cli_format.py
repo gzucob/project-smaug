@@ -35,6 +35,7 @@ from smaug.analysis.domain.outcomes import AnalysisOutcome
 from smaug.entrypoints.cli import (
     _class_mappings_resolver,
     _format_collection_log,
+    _ticker_identity_error,
     format_analysis,
     format_analysis_run,
     format_doctor,
@@ -76,7 +77,33 @@ from smaug.portfolio.domain.share_classes import (
     UnitComponent,
 )
 from smaug.portfolio.domain.taxonomy import Classification
+from smaug.shared.errors import IneligibleInstrumentError, UnknownTickerError
 from tests.fakes import FakeRawIngestionRepository, fake_sector_resolver, make_snapshot
+
+
+def test_cli_distinguishes_an_extinguished_security_from_an_unknown_ticker() -> None:
+    ended = date(2022, 1, 3)
+    identity = CompanyIdentity(
+        ticker="OLDX3",
+        cd_cvm="9512",
+        cnpj="33.000.167/0001-01",
+        denom="Companhia Exemplo",
+        cvm_sector="Energia",
+        situation="Ativo",
+        instrument_kind=InstrumentKind.COMMON_SHARE,
+        instrument_type="Ações ordinárias",
+        trading_ended=ended,
+    )
+    identities = {identity.ticker: identity}
+
+    rejected = _ticker_identity_error("OLDX3", identities)
+    assert isinstance(rejected, IneligibleInstrumentError)
+    assert rejected.ticker == "OLDX3"
+    assert rejected.reason == f"trading ended on {ended.isoformat()}"
+    assert str(rejected) == "Ineligible instrument: OLDX3 (trading ended on 2022-01-03)"
+    assert isinstance(
+        _ticker_identity_error("MISSING3", identities), UnknownTickerError
+    )
 
 
 def test_should_render_collection_log_with_summary() -> None:
