@@ -18,11 +18,27 @@ JOBS = frozenset(
         "desktop-packages",
     }
 )
+# Include the owners of response fields and serialized values, even when the
+# route's Pydantic model maps those values to plain strings or numbers.
 CONTRACT_FILES = frozenset(
     {
         "src/smaug/entrypoints/api.py",
+        "src/smaug/analysis/domain/dividends.py",
+        "src/smaug/analysis/domain/entities.py",
+        "src/smaug/analysis/domain/financials.py",
         "src/smaug/analysis/domain/formulas.py",
+        "src/smaug/analysis/domain/governance.py",
         "src/smaug/analysis/domain/indicators.py",
+        "src/smaug/analysis/domain/outcomes.py",
+        "src/smaug/analysis/domain/price_history.py",
+        "src/smaug/analysis/domain/price_refresh.py",
+        "src/smaug/analysis/domain/shareholding.py",
+        "src/smaug/analysis/domain/summary.py",
+        "src/smaug/analysis/infrastructure/formula_catalog.json",
+        "src/smaug/analysis/infrastructure/formulas.py",
+        "src/smaug/portfolio/domain/entities.py",
+        "src/smaug/portfolio/domain/share_classes.py",
+        "src/smaug/portfolio/domain/taxonomy.py",
         "frontend/src/lib/api.ts",
         "frontend/src/lib/api-result.ts",
         "frontend/src/lib/data-revision-api.ts",
