@@ -66,6 +66,7 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         (["Dockerfile"], {"quality"} | PACKAGE_JOBS, False),
         (["docker-compose.yml"], {"quality", "frontend"}, False),
         ([".github/workflows/promotion.yml"], {"workflows"}, False),
+        (["scripts/quality/promotion_intent.jq"], {"quality", "workflows"}, False),
         (
             [".github/workflows/release.yml"],
             {"workflows", "website"} | PACKAGE_JOBS,

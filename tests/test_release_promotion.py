@@ -11,6 +11,42 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/quality/select_promotion.sh"
 ROLLBACK = SCRIPT.with_name("restore_release.sh")
+INTENT = SCRIPT.with_name("promotion_intent.jq")
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="The promotion workflow uses jq")
+@pytest.mark.parametrize(
+    ("no_release", "body", "reason"),
+    [
+        (False, None, ""),
+        (True, "Summary\r\nNo-release reason: update tooling\r\n", "update tooling"),
+        (True, None, None),
+        (True, "No-release reason:    ", None),
+        (True, "No-release reason: \nNo-release reason: valid", None),
+        (True, "No-release reason: first\nNo-release reason: second", None),
+    ],
+)
+def test_promotion_requires_one_nonblank_reason(
+    no_release: bool, body: str | None, reason: str | None
+) -> None:
+    result = subprocess.run(
+        ["jq", "-ce", "-f", str(INTENT)],
+        input=json.dumps(
+            {"labels": [{"name": "no-release"}] if no_release else [], "body": body}
+        ),
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if reason is None:
+        assert result.returncode != 0
+        assert "Specify one No-release reason" in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "mode": "no-release" if no_release else "release",
+        "reason": f"No-release reason: {reason}" if reason else "",
+    }
 
 
 @pytest.mark.skipif(
@@ -18,11 +54,18 @@ ROLLBACK = SCRIPT.with_name("restore_release.sh")
     reason="The promotion workflow runs in Linux with Bash and jq",
 )
 @pytest.mark.parametrize(
-    ("mode", "wrong_tree", "expected"),
-    [("release", False, 0), ("no-release", False, 0), ("release", True, 1)],
+    ("mode", "mismatch"),
+    [
+        ("release", None),
+        ("no-release", None),
+        ("release", "tree"),
+        ("release", "attempt"),
+        ("no-release", "reason"),
+        ("no-release", "superseded"),
+    ],
 )
 def test_publisher_matches_the_approved_candidate(
-    tmp_path: Path, mode: str, wrong_tree: bool, expected: int
+    tmp_path: Path, mode: str, mismatch: str | None
 ) -> None:
     def git(*args: str) -> str:
         return subprocess.check_output(
@@ -59,13 +102,13 @@ def test_publisher_matches_the_approved_candidate(
         "base": {"ref": "main"},
         "head": {"ref": "develop", "sha": head, "repo": {"full_name": repo}},
         "labels": [{"name": "no-release"}] if reason else [],
-        "body": reason,
+        "body": f"Summary\r\n{reason}\r\n",
     }
     candidate = {
         "mode": mode,
         "base": base,
         "head": head,
-        "tree": "bad" if wrong_tree else git("rev-parse", "HEAD^{tree}"),
+        "tree": git("rev-parse", "HEAD^{tree}"),
         "tested": merge,
         "version": f"2026.11.26-{merge[:12]}",
         "reason": reason,
@@ -82,6 +125,11 @@ def test_publisher_matches_the_approved_candidate(
         "id": 12,
         "run_attempt": 1,
     }
+    runs = [run]
+    if mismatch == "superseded":
+        runs.append({**run, "id": 13, "run_number": 4, "conclusion": "failure"})
+    elif mismatch is not None:
+        candidate[mismatch] = "bad"
     fake = tmp_path / "gh"
     fake.write_text(
         f"#!{sys.executable}\n"
@@ -111,16 +159,29 @@ def test_publisher_matches_the_approved_candidate(
             "RUNNER_TEMP": str(tmp_path),
             "CANDIDATE": json.dumps(candidate),
             "PR": json.dumps([pr]),
-            "RUN": json.dumps({"workflow_runs": [run]}),
+            "RUN": json.dumps({"workflow_runs": runs}),
         },
         capture_output=True,
         text=True,
     )
-    assert result.returncode == expected, result.stderr
-    if not expected:
-        assert f"mode={mode}" in output.read_text(encoding="utf-8")
-    else:
+    if mismatch is not None:
+        assert result.returncode != 0
         assert not output.exists()
+        return
+    assert result.returncode == 0, result.stderr
+    fields = dict(
+        line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines()
+    )
+    assert fields["mode"] == mode
+    assert fields["run"] == "12"
+    assert fields["attempt"] == "1"
+    assert (
+        json.loads(Path(fields["candidate"]).read_text(encoding="utf-8")) == candidate
+    )
+    if mode == "release":
+        assert fields["version"] == candidate["version"]
+    else:
+        assert "version" not in fields
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="The release job runs in Bash")

@@ -18,6 +18,9 @@ jobs:
     outputs:
       mode: ${{ steps.intent.outputs.mode }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Validate promotion request
         id: intent
         shell: bash
@@ -26,15 +29,9 @@ jobs:
           jq -e --arg repo "$GITHUB_REPOSITORY" '
             .pull_request | .base.ref == "main" and .head.ref == "develop"
             and .head.repo.full_name == $repo' "$GITHUB_EVENT_PATH" >/dev/null
-          if jq -e 'any(.pull_request.labels[]; .name == "no-release")' "$GITHUB_EVENT_PATH" >/dev/null; then
-            jq -er '.pull_request.body | split("\n") |
-              map(select(test("^No-release reason: [^[:space:]].*"))) |
-              if length == 1 then .[0] else error("Specify one No-release reason in the PR body") end' \
-              "$GITHUB_EVENT_PATH" >> "$GITHUB_STEP_SUMMARY"
-            echo 'mode=no-release' >> "$GITHUB_OUTPUT"
-          else
-            echo 'mode=release' >> "$GITHUB_OUTPUT"
-          fi
+          intent=$(jq -c '.pull_request' "$GITHUB_EVENT_PATH" | jq -ce -f scripts/quality/promotion_intent.jq)
+          jq -r '"mode=" + .mode' <<< "$intent" >> "$GITHUB_OUTPUT"
+          jq -r '.reason | select(length > 0)' <<< "$intent" >> "$GITHUB_STEP_SUMMARY"
 
   regressions:
     needs: intent
@@ -104,11 +101,8 @@ jobs:
         run: |
           set -euo pipefail
           tree=$(git rev-parse 'HEAD^{tree}')
-          reason=''
-          if [[ "$MODE" == no-release ]]; then
-            reason=$(jq -r '.pull_request.body | split("\n") |
-              map(select(startswith("No-release reason: "))) | first' "$GITHUB_EVENT_PATH")
-          fi
+          reason=$(jq -c '.pull_request' "$GITHUB_EVENT_PATH" |
+            jq -ce -f scripts/quality/promotion_intent.jq | jq -r '.reason')
           jq -n --arg mode "$MODE" --arg tree "$tree" --arg tested "$GITHUB_SHA" \
             --arg version "$VERSION" --arg backend "$BACKEND" --arg frontend "$FRONTEND" \
             --arg snapshot "$SNAPSHOT" --arg reason "$reason" \

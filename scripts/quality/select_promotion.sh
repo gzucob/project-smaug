@@ -11,14 +11,9 @@ pr=$(gh api "$repo/commits/$merged/pulls" | jq -ec \
       and .head.ref == "develop" and .head.repo.full_name == $repo and .head.sha == $head)]
     | if length == 1 then .[0] else error("Expected one merged develop-to-main PR") end')
 number=$(jq -r '.number' <<< "$pr")
-mode=release
-reason=''
-if jq -e 'any(.labels[]; .name == "no-release")' <<< "$pr" >/dev/null; then
-  mode=no-release
-  reason=$(jq -er '.body | split("\n") |
-    map(select(test("^No-release reason: [^[:space:]].*"))) |
-    if length == 1 then .[0] else error("Expected one bypass reason") end' <<< "$pr")
-fi
+intent=$(jq -ce -f "$(dirname -- "${BASH_SOURCE[0]}")/promotion_intent.jq" <<< "$pr")
+mode=$(jq -r '.mode' <<< "$intent")
+reason=$(jq -r '.reason' <<< "$intent")
 
 run=$(gh api "$repo/actions/workflows/promotion.yml/runs?event=pull_request&head_sha=$head&per_page=50" |
   jq -ec --arg repo "$GITHUB_REPOSITORY" --arg head "$head" '

@@ -89,6 +89,8 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
                 package = True
             if path == ".github/workflows/release.yml":
                 required.add("website")
+        elif path == "scripts/quality/promotion_intent.jq":
+            required.update(("quality", "workflows"))
 
         if path in CONTRACT_FILES or path.startswith("frontend/src/app/api/"):
             required.update(("quality", "frontend"))
