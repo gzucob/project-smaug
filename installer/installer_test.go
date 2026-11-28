@@ -157,6 +157,53 @@ func TestTransitionPreparesDataBeforeStartingServices(t *testing.T) {
 	}
 }
 
+func TestPreparedReleaseUpgradeChecksExistingAnalysisWithoutImportingDumps(t *testing.T) {
+	log := mockDocker(t)
+	manager, _ := managerFixture(t)
+	snapshotFixture(t, manager, manager.State)
+	if err := writeJSON(manager.file("preparing.json"), manager.State); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.prepare(manager.State); err == nil || !strings.Contains(err.Error(), "no prepared results") {
+		t.Fatalf("empty existing database accepted: %v", err)
+	}
+	if !exists(manager.file("preparing.json")) || exists(manager.file("prepared.json")) {
+		t.Fatal("a failed preparation must remain resumable")
+	}
+	t.Setenv("SMAUG_SNAPSHOT_TEST_SCHEMA", "schema-a")
+	if err := manager.prepare(manager.State); err != nil {
+		t.Fatal(err)
+	}
+	var receipt preparedSnapshot
+	if err := readJSON(manager.file("prepared.json"), &receipt); err != nil || receipt.State != manager.State {
+		t.Fatalf("existing database was not recorded as prepared: %+v (%v)", receipt, err)
+	}
+	if exists(manager.file("preparing.json")) {
+		t.Fatal("the completed preparation left a pending marker")
+	}
+	commands, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(commands), "SELECT EXISTS(SELECT 1 FROM ticker_analysis)") ||
+		strings.Contains(string(commands), "pg_restore") || strings.Contains(string(commands), "cli prepare") {
+		t.Fatalf("upgrading prepared data triggered an unexpected command: %s", commands)
+	}
+}
+
+func TestBootstrapUsesTheReleaseSelectedAtBuildTime(t *testing.T) {
+	previous := releaseVersion
+	t.Cleanup(func() { releaseVersion = previous })
+	releaseVersion = ""
+	if got := bootstrapRelease(); got != "latest" {
+		t.Fatalf("development launch selected %q", got)
+	}
+	releaseVersion = "2026.11.28-aaaaaaaaaaaa"
+	if got := bootstrapRelease(); got != "tags/"+releaseVersion {
+		t.Fatalf("packaged launch selected %q", got)
+	}
+}
+
 func TestUpgradeNoticeIsCachedAndOfflineUseStillWorks(t *testing.T) {
 	m, _ := managerFixture(t)
 	calls := 0

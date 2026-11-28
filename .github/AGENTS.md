@@ -5,22 +5,48 @@ requests. The root `AGENTS.md` remains in force.
 
 ## Branches
 
-- The default branch is `main`. It is protected and accepts changes only
-  through pull requests and squash merges; never push directly to it.
+- The default development branch is `develop`; `main` contains released code.
+  Both branches are protected and accept changes only through pull requests.
+  Never push directly to either branch.
 - Working branch prefixes are `feat/`, `fix/`, `refactor/`, `test/`, `chore/`
   and `docs/`.
 - Use a short technical kebab-case scope, preferably under 40 characters.
 - Keep one logical unit of work per branch. Split unrelated concerns.
-- Create a branch from an up-to-date `main`:
+- Create a work branch from an up-to-date `develop`:
 
 ```bash
-git checkout main
+git checkout develop
 git pull
 git checkout -b <prefix>/<scope>
 ```
 
 - Fix CI failures on the same branch and pull request.
-- After a squash merge, update local `main` and delete the local branch.
+- Squash each work PR into `develop`. After merge, update local `develop` and
+  delete only the merged work branch.
+- Promote a release with a PR from `develop` to `main`, using a merge commit
+  to preserve ancestry. Never squash release PRs or delete either long-lived
+  branch. Synchronize `develop` with the released `main` before starting the
+  next development cycle; do not rewrite shared history.
+- PRs into `develop` run affected checks. Documentation-only PRs use the
+  `Regressions` check and verify generated guides when affected. CI selects
+  workflow validation for workflow changes and the integrated browser
+  regression for changes to the Next.js–FastAPI contract. Protect `develop`
+  with the `Regressions` check.
+- Protect `main` with the `Main promotion` check and require the PR branch to be
+  up to date. Both promotion paths use a merge commit from `develop`.
+- A release PR runs all regressions and builds and verifies the final packages
+  against the certified snapshot. The successful merge publishes those same
+  artifacts and deploys the download site.
+- For maintenance that should enter `main` without publication, add the
+  `no-release` label and exactly one `No-release reason: <reason>` line to the PR
+  body. Affected regressions and workflow validation still run. Wait for the
+  `Main promotion` check associated with that request before merging.
+- Configure `main-no-release` with `gzucob` as its only required reviewer.
+  Permit the owner to approve runs they initiated. Disable administrator
+  bypass for the environment and keep the approval bound to each run.
+- Before switching off the old workflow, verify that the new checks are
+  available and required. The first promotion uses the manual no-release path
+  and must leave the public release and Pages deployment in place.
 
 ## Quality Gate
 
@@ -38,6 +64,21 @@ temporary command cache such as `UV_CACHE_DIR=/tmp/project-smaug-uv-cache`.
 
 For front-end changes, also follow the gate in `frontend/AGENTS.md`.
 
+The local pre-commit gate requires Docker, Go, Node.js 24 with npm, and uv.
+Install dependencies with `npm ci` in `frontend`, `website`, and
+`scripts/quality`. Use Playwright Chromium for the browser regressions.
+Install it with `npx playwright install chromium` in `frontend`, or use the
+existing Microsoft Edge installation on Windows.
+Run `uv run --frozen python scripts/quality/pre_commit.py`
+with the source and test changes staged. Install the repository hook with
+`git config --local core.hooksPath .githooks` once the gate is green.
+All required tests must pass. Per-file coverage reports help identify gaps,
+including executable files the suites never load. Review whether each source
+file's main behavior has focused unit assertions.
+The Python suite starts isolated MongoDB and PostgreSQL services and cleans
+them up after the run. Go measures files compiled on the host's platform.
+Launcher regressions exercise the active platform's shell.
+
 ## Commits, Push and Pull Requests
 
 - Write commit messages in English, imperative mood and conventional style:
@@ -52,15 +93,19 @@ For front-end changes, also follow the gate in `frontend/AGENTS.md`.
 
 ```bash
 git push -u origin <branch>
-gh pr create --base main --head <branch> --title "..." --body "..."
+gh pr create --base develop --head <branch> --title "..." --body "..."
 ```
 
 - Push after every commit so CI runs on the current state.
-- Merge with squash and delete the remote branch:
+- Merge work PRs with squash and delete the remote work branch:
 
 ```bash
 gh pr merge --squash --delete-branch
 ```
+
+- Release PRs use `gh pr merge --merge` without `--delete-branch`.
+- Each phase in an approved implementation plan is one logical commit.
+  Keep the stages in the same work PR when the approved plan calls for it.
 
 ## Issues
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +70,95 @@ func TestGUIEmbedsAllAssetsAndStatusWithoutExecutingCommands(t *testing.T) {
 	}
 	if r := guiRequest(g, "GET", "../../config.json", "", ""); r.Code != 404 {
 		t.Fatal("exposed filesystem")
+	}
+}
+
+func TestGUIForwardsLifecycleActionsAndRefreshesStatus(t *testing.T) {
+	g := guiFixture(t)
+	for _, request := range []string{
+		`{"action":"start"}`, `{"action":"mcp","client":"codex"}`, `{"action":"open"}`,
+	} {
+		if r := guiRequest(g, "POST", "action", request, g.origin); r.Code != http.StatusBadRequest {
+			t.Fatalf("admitted action before installation: %s", request)
+		}
+	}
+	if r := guiRequest(g, "PUT", "action", "", g.origin); r.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("unexpected status: %d", r.Code)
+	}
+	if r := guiRequest(g, "POST", "action", `{"unknown":true}`, g.origin); r.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected status: %d", r.Code)
+	}
+
+	g.state.Installed = true
+	g.state.Prepared = true
+	scheduled := make(chan struct{}, 1)
+	g.inspect = func() { scheduled <- struct{}{} }
+	for _, tc := range []struct {
+		action, client, message string
+		args                    []string
+		running                 bool
+	}{
+		{"start", "", "Smaug pronto para usar.", []string{"start"}, true},
+		{"upgrade", "", "Smaug pronto para usar.", []string{"upgrade"}, true},
+		{"stop", "", "Serviços parados.", []string{"stop"}, false},
+		{"mcp", "codex", "MCP conectado.", []string{"mcp", "register", "--client", "codex"}, false},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			commands := make(chan []string, 1)
+			g.execute = func(args []string, _ io.Writer) error { commands <- args; return nil }
+			body := fmt.Sprintf(`{"action":%q,"client":%q}`, tc.action, tc.client)
+			if response := guiRequest(g, "POST", "action", body, g.origin); response.Code != http.StatusAccepted {
+				t.Fatalf("action rejected: %d %s", response.Code, response.Body)
+			}
+			select {
+			case <-scheduled:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the GUI did not refresh status after the action")
+			}
+			if got := <-commands; !slices.Equal(got, tc.args) {
+				t.Fatalf("command %q, want %q", got, tc.args)
+			}
+			var result guiSnapshot
+			response := guiRequest(g, "GET", "status", "", "")
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Busy || result.Running != tc.running || !strings.HasPrefix(result.Message, tc.message) {
+				t.Fatalf("unexpected action status: %+v", result)
+			}
+		})
+	}
+
+	if r := guiRequest(g, "POST", "action", `{"action":"mcp","client":"unknown"}`, g.origin); r.Code != http.StatusBadRequest {
+		t.Fatal("accepted an unknown MCP client")
+	}
+	if runtime.GOOS == "linux" {
+		if r := guiRequest(g, "POST", "action", `{"action":"mcp","client":"claude"}`, g.origin); r.Code != http.StatusBadRequest {
+			t.Fatal("accepted Claude Desktop registration on Linux")
+		}
+	}
+}
+
+func TestGUIOpensRunningAppAndClosesIdleSession(t *testing.T) {
+	g := guiFixture(t)
+	g.state.Running = true
+	g.state.URL = "http://localhost:18000/docs"
+	var opened string
+	g.open = func(url string) error { opened = url; return nil }
+	if r := guiRequest(g, "POST", "action", `{"action":"open"}`, g.origin); r.Code != http.StatusAccepted || opened != g.state.URL {
+		t.Fatalf("open returned %d and opened %q", r.Code, opened)
+	}
+	g.open = func(string) error { return errors.New("browser unavailable") }
+	if r := guiRequest(g, "POST", "action", `{"action":"open"}`, g.origin); r.Code != http.StatusInternalServerError || !strings.Contains(r.Body.String(), "browser unavailable") {
+		t.Fatalf("browser error lost: %d %s", r.Code, r.Body)
+	}
+	if r := guiRequest(g, "POST", "action", `{"action":"close"}`, g.origin); r.Code != http.StatusAccepted {
+		t.Fatalf("close rejected: %d", r.Code)
+	}
+	select {
+	case <-g.close:
+	default:
+		t.Fatal("the idle GUI was not closed")
 	}
 }
 func TestGUIAdmitsOneOperationAndSurfacesRecoverableFailure(t *testing.T) {

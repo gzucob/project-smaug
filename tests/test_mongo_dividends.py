@@ -1,8 +1,11 @@
 """B3 cash rights are read per share class on their filed quotation scale."""
 
-from datetime import date
+from dataclasses import replace
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
+
+import pytest
 
 from smaug.analysis.infrastructure.mongo_dividends import MongoCashEventReader
 from smaug.portfolio.domain.share_classes import PerShareClass
@@ -246,3 +249,117 @@ async def test_latest_partial_batch_quarantines_an_existing_partial_mirror() -> 
     )
 
     assert await reader.cash_events("PETR4") is None
+
+
+def _listing(payload: object, *, day: int = 2) -> dict[str, Any]:
+    return {
+        "source": "b3",
+        "cvm_code": "9512",
+        "module": "LISTING_B3",
+        "fetched_at": datetime(2024, 5, day, tzinfo=UTC),
+        "payload": payload,
+    }
+
+
+async def test_payment_dates_require_matching_b3_class_rate_kind_and_rights_date() -> (
+    None
+):
+    isin = "BRPETRACNPR6"
+    row = {
+        "assetIssued": isin,
+        "lastDatePrior": "15/04/2024",
+        "rate": "0,12",
+        "label": "Juros sobre capital próprio",
+        "paymentDate": "27/06/2024",
+    }
+    payload = {
+        "detail": {"otherCodes": [None, {"code": "petr4", "codIsi": isin}]},
+        "supplement": {
+            "cashDividends": [
+                {
+                    **row,
+                    "isinCode": isin,
+                    "assetIssued": None,
+                    "paymentDate": "2024-05-29",
+                },
+                row,
+                row,
+                None,
+                {**row, "assetIssued": "OTHER"},
+                {**row, "lastDatePrior": "2024-04-16"},
+                {**row, "rate": "0.15"},
+                {**row, "rate": "inválido"},
+                {**row, "rate": ""},
+                {**row, "label": "Dividendo"},
+                {**row, "label": "Rendimento"},
+                {**row, "paymentDate": "inválida"},
+                {**row, "paymentDate": ""},
+            ]
+        },
+    }
+    cash = _document("PN", value="120", event_type="JCP", percentage="")
+    reader = MongoCashEventReader(
+        FakeCollection(
+            [
+                _listing(payload),
+                _listing({}, day=1),
+                {**_listing({}), "fetched_at": None},
+                cash,
+            ]
+        ),
+        registrant_resolver=lambda _: "9512",
+    )
+
+    assert await reader.payment_dates("PETR4", ()) == ()
+    (event,) = await reader.cash_events("PETR4") or ()
+    assert await reader.payment_dates(
+        "PETR4", (event, replace(event, amount_per_share=None))
+    ) == ((date(2024, 5, 29), date(2024, 6, 27)), ())
+
+
+@pytest.mark.parametrize(
+    "listings",
+    [
+        [],
+        [_listing(None)],
+        [_listing({"detail": None, "supplement": {}})],
+        [_listing({"detail": {}, "supplement": {}})],
+        [_listing({"detail": {"code": "PETR4", "isin": "X"}, "supplement": {}})],
+        [
+            _listing(
+                {
+                    "detail": {"code": "PETR4", "isin": "X"},
+                    "supplement": {"code": "PETR4", "isin": "Y", "cashDividends": []},
+                }
+            )
+        ],
+    ],
+)
+async def test_payment_schedule_is_optional_without_unique_listing_evidence(
+    listings: list[dict[str, Any]],
+) -> None:
+    reader = MongoCashEventReader(
+        FakeCollection([_document("PN"), *listings]),
+        registrant_resolver=lambda _: "9512",
+    )
+    events = await reader.cash_events("PETR4")
+    assert events
+    assert await reader.payment_dates("PETR4", events) == ((),)
+
+
+async def test_cash_events_keep_only_usable_rows_for_known_classes() -> None:
+    documents = [
+        {**_document("ON"), "payload": None},
+        _document("ON", last_date_prior="31/02/2024"),
+        _document("ON", percentage="0", quoted_per_shares="0"),
+        _document("ON", event_type="", percentage="0"),
+    ]
+    reader = MongoCashEventReader(
+        FakeCollection(documents), registrant_resolver=lambda _: "9512"
+    )
+    assert await reader.cash_events("PETR11") == ()
+    assert await reader.cash_events_for_class("PETR3", share_class=" ") is None
+    (event,) = await reader.cash_events_for_class("PETR3", share_class=" on ") or ()
+    assert event.event_type is None
+    assert event.percentage is None
+    assert event.amount_per_share == Decimal("0.000006")

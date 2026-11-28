@@ -4,8 +4,14 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from smaug.analysis.domain.calculator import compute
-from smaug.analysis.domain.financials import MarketData, StandardizedFinancials
+from smaug.analysis.domain.financials import (
+    MarketData,
+    SourceAccountStatus,
+    StandardizedFinancials,
+)
 from smaug.analysis.domain.indicators import NullReason
 from smaug.analysis.infrastructure.free_float import filed_free_float
 from smaug.portfolio.domain.sectors import Sector
@@ -76,3 +82,33 @@ def test_free_float_selects_filed_versions_without_using_a_future_assembly() -> 
     absent, absent_evidence = filed_free_float([], date(2025, 6, 30))
     assert absent is None
     assert absent_evidence.blocker is NullReason.SOURCE_ACCOUNT_ABSENT
+
+
+@pytest.mark.parametrize("percent", ["unreadable", "NaN", "101"])
+def test_free_float_distinguishes_unreadable_filed_values_from_absent_rows(
+    percent: str,
+) -> None:
+    value, evidence = filed_free_float(
+        [
+            {"module": "CAPITAL", "payload": {}},
+            {"module": "FREE_FLOAT", "payload": None},
+            {"module": "FREE_FLOAT", "payload": {"reference_date": "invalid"}},
+            {
+                "module": "FREE_FLOAT",
+                "artifact_id": "filing",
+                "payload": {
+                    "reference_date": "2025-12-31",
+                    "assembly_date": "2025-04-01",
+                    "version": 2,
+                    "company_free_float_percent": percent,
+                },
+            },
+        ],
+        date(2025, 6, 30),
+    )
+
+    assert value is None
+    assert evidence.status is SourceAccountStatus.PRESENT_UNREADABLE
+    assert evidence.blocker is NullReason.SOURCE_ACCOUNT_ABSENT
+    assert evidence.found == ()
+    assert "artifact_id=filing" in evidence.expected

@@ -16,6 +16,10 @@ from smaug.ingestion.infrastructure.models import (
     IngestionRunDocument,
     IngestionValidationDocument,
     RawIngestionDocument,
+    SourceAcquisitionDocument,
+    SourceFileSessionDocument,
+    SourceInputArchiveDocument,
+    SourceInputRowDocument,
 )
 from smaug.shared.config import Settings
 
@@ -34,6 +38,10 @@ async def init_database(settings: Settings) -> AsyncMongoClient[dict[str, Any]]:
             IngestionRunDocument,
             IngestionFailureDocument,
             IngestionValidationDocument,
+            SourceAcquisitionDocument,
+            SourceFileSessionDocument,
+            SourceInputArchiveDocument,
+            SourceInputRowDocument,
         ],
     )
     return client

@@ -1,10 +1,12 @@
 """RoutedDataSource: sends CAPITAL to the FRE source, statements to the default."""
 
 from collections.abc import Sequence
+from pathlib import Path
 
 from smaug.ingestion.domain.ports import RawFetchResult
 from smaug.ingestion.domain.runs import ParserIdentity
 from smaug.ingestion.infrastructure.routed_source import RoutedDataSource
+from smaug.shared.artifacts import SourceArtifact
 
 
 class FakeSource:
@@ -64,3 +66,27 @@ def test_reports_each_selected_parser_identity_once() -> None:
         statements.parser_identity,
         capital.parser_identity,
     )
+
+
+async def test_routes_archive_acquisition_and_cache_identity_to_the_selected_source(
+    tmp_path: Path,
+) -> None:
+    archive = SourceArtifact("sha256:abc", "abc", 42, tmp_path / "fre.zip")
+
+    class ArchiveSource(FakeSource):
+        async def artifact(self) -> SourceArtifact:
+            return archive
+
+    capital = ArchiveSource("fre")
+    statements = FakeSource("dfp")
+    router = RoutedDataSource(
+        {"CAPITAL": capital, "EVENT": capital}, default=statements
+    )
+
+    assert await router.artifact_for("capital") == archive
+    assert await router.artifact_for("DRE") is None
+    capital_key = router.cache_key("CAPITAL")
+    assert capital_key is not None
+    assert capital_key.startswith("test.fre:")
+    assert router.cache_key("event") == capital_key
+    assert router.cache_key("DRE") is None

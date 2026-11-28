@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +32,23 @@ func TestDockerProcess(t *testing.T) {
 	}
 	if strings.Contains(args, "pg_dump") {
 		fmt.Print("binary-sql-backup")
+	}
+	if strings.Contains(args, "SELECT generation FROM ui_data_revision") {
+		fmt.Print(os.Getenv("SMAUG_SNAPSHOT_TEST_GENERATION"))
+	}
+	if schema := os.Getenv("SMAUG_SNAPSHOT_TEST_SCHEMA"); schema != "" {
+		switch {
+		case strings.Contains(args, "db.version()"):
+			fmt.Print(`["8",[]]`)
+		case strings.Contains(args, "estimatedDocumentCount"):
+			fmt.Print("[1,1,1,1]")
+		case strings.Contains(args, "server_version_num"):
+			fmt.Println("17\n0\n0")
+		case strings.Contains(args, "SELECT version_num FROM alembic_version"):
+			fmt.Println(schema + "\n1\n1\n1\n0\n0\n0")
+		case strings.Contains(args, "SELECT EXISTS(SELECT 1 FROM ticker_analysis)"):
+			fmt.Println("t")
+		}
 	}
 	if strings.Contains(args, "--status running") {
 		fmt.Print("running-service")
@@ -77,7 +97,7 @@ func fixtureBundle(t *testing.T, root, version, commit, schema string) string {
 func managerFixture(t *testing.T) (*Manager, State) {
 	t.Helper()
 	m := &Manager{Root: filepath.Join(t.TempDir(), "path with spaces")}
-	m.Config = Config{"smaug-abcdef012345", "backend", 18000, 13000, false, 21600}
+	m.Config = Config{Project: "smaug-abcdef012345", Edition: "backend", APIPort: 18000, WebPort: 13000, PriceRefreshInterval: 21600}
 	m.State = State{"2026.10.17-" + strings.Repeat("a", 12), "backend"}
 	source := fixtureBundle(t, t.TempDir(), m.State.Version, strings.Repeat("a", 40), "schema-a")
 	if _, err := m.stage(source); err != nil {
@@ -95,6 +115,72 @@ func managerFixture(t *testing.T) (*Manager, State) {
 		t.Fatal(err)
 	}
 	return m, next
+}
+
+func TestCheckRequiresReadyServicesAndTheLocalSnapshotReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name, apiBody, dockerFailure, receipt, generation, message string
+		apiStatus, webStatus                                       int
+	}{
+		{"same baseline without receipt", `{"ready":true,"data":"prepared"}`, "", "legacy", "", "", 200, 0},
+		{"prepared full installation", `{"ready":true,"data":"prepared"}`, "", "valid", "1", "", 200, 200},
+		{"frontend unavailable", `{"ready":true,"data":"prepared"}`, "", "valid", "1", "frontend is not ready", 200, 503},
+		{"API reports unavailable", `{"ready":true,"data":"prepared"}`, "", "valid", "1", "installation is not ready", 503, 0},
+		{"not prepared", `{"ready":true,"data":"empty"}`, "", "legacy", "", "data not prepared", 200, 0},
+		{"malformed payload", "invalid JSON", "", "legacy", "", "invalid character", 200, 0},
+		{"interrupted", "", "", "pending", "", "installation or update interrupted", 200, 0},
+		{"cannot list services", "", "ps --all", "legacy", "", "exit status 7", 200, 0},
+		{"missing receipt", `{"ready":true,"data":"prepared"}`, "", "missing", "", "installation preparation is incomplete", 200, 0},
+		{"another project's receipt", `{"ready":true,"data":"prepared"}`, "", "foreign", "", "invalid installation snapshot receipt", 200, 0},
+		{"Mongo fact missing", `{"ready":true,"data":"prepared"}`, "findOne", "valid", "1", "MongoDB collections are missing", 200, 0},
+		{"SQL revision missing", `{"ready":true,"data":"prepared"}`, "", "valid", "", "installation data revision is missing", 200, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockDocker(t)
+			t.Setenv("SMAUG_DOCKER_FAIL", tc.dockerFailure)
+			t.Setenv("SMAUG_SNAPSHOT_TEST_GENERATION", tc.generation)
+			manager, _ := managerFixture(t)
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/ready" {
+					http.NotFound(w, r)
+					return
+				}
+				w.WriteHeader(tc.apiStatus)
+				io.WriteString(w, tc.apiBody)
+			}))
+			defer api.Close()
+			manager.Config.APIPort = api.Listener.Addr().(*net.TCPAddr).Port
+			if tc.webStatus != 0 {
+				web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(tc.webStatus)
+				}))
+				defer web.Close()
+				manager.Config.WebPort = web.Listener.Addr().(*net.TCPAddr).Port
+				manager.State.Edition = "full"
+			}
+			receipt := preparedSnapshot{State: manager.State, Project: manager.Config.Project}
+			switch tc.receipt {
+			case "valid", "foreign":
+				receipt.Revision = strings.Repeat("a", 64)
+				if tc.receipt == "foreign" {
+					receipt.Project = "other-project"
+				}
+			case "pending":
+				if err := writeJSON(manager.file("pending.json"), Pending{Target: manager.State}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.receipt != "missing" {
+				if err := writeJSON(manager.file("prepared.json"), receipt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := manager.check()
+			if tc.message == "" && err != nil || tc.message != "" && (err == nil || !strings.Contains(err.Error(), tc.message)) {
+				t.Fatalf("check returned %v, want %q", err, tc.message)
+			}
+		})
+	}
 }
 func TestTransitionBacksUpBeforeMigrationAndCommitsAfterHealth(t *testing.T) {
 	log := mockDocker(t)

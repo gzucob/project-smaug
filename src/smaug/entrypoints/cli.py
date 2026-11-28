@@ -8,20 +8,26 @@ dependencies and call the use cases (plan §3.1 / ``src/smaug/AGENTS.md``).
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import inspect
 import json
 import logging
 import sys
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, nullcontext
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path
 from time import perf_counter
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, BinaryIO, cast
+from uuid import uuid4
 
 import httpx
 import typer
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from smaug.analysis.application.analyze import (
     AnalysisOutcome as AnalysisOutcome,
@@ -43,6 +49,7 @@ from smaug.analysis.application.doctor import (
     TickerCoverage,
 )
 from smaug.analysis.application.drift import AccountDriftUseCase, DriftReport
+from smaug.analysis.application.incremental import refresh_incrementally
 from smaug.analysis.application.price_history import BuildPriceHistoryUseCase
 from smaug.analysis.application.refresh_prices import (
     CheckPricesUseCase,
@@ -50,18 +57,19 @@ from smaug.analysis.application.refresh_prices import (
 )
 from smaug.analysis.domain.entities import TickerAnalysis
 from smaug.analysis.domain.financials import IssuerIdentity
+from smaug.analysis.domain.incremental import RefreshCheckpoint, RefreshScope
 from smaug.analysis.domain.indicators import NullReason
+from smaug.analysis.domain.outcomes import NoAnalysisReason
 from smaug.analysis.domain.ports import (
     CashEventReader,
     PriceProvider,
     SharesReader,
 )
-from smaug.analysis.domain.price_refresh import PriceRefreshStatusRepository
-from smaug.analysis.infrastructure.b3_prices import (
-    B3BaseChanges,
-    B3PriceProvider,
-    CotahistArchive,
+from smaug.analysis.domain.price_refresh import (
+    PriceRefreshIssue,
+    PriceRefreshStatusRepository,
 )
+from smaug.analysis.infrastructure.b3_prices import CotahistArchive
 from smaug.analysis.infrastructure.dividend_adjusted_price import (
     DividendAdjustedPriceProvider,
 )
@@ -70,7 +78,15 @@ from smaug.analysis.infrastructure.mongo_capital import MongoSharesReader
 from smaug.analysis.infrastructure.mongo_dividends import MongoCashEventReader
 from smaug.analysis.infrastructure.mongo_fundamentals import MongoFundamentalsReader
 from smaug.analysis.infrastructure.mongo_governance import MongoGovernanceReader
+from smaug.analysis.infrastructure.mongo_incremental import MongoRefreshInputs
+from smaug.analysis.infrastructure.mongo_prices import MongoCotahistArchive
+from smaug.analysis.infrastructure.quote_series import (
+    B3BaseChanges,
+    B3PriceProvider,
+    QuoteArchive,
+)
 from smaug.analysis.infrastructure.restated_price import RestatedPriceProvider
+from smaug.analysis.infrastructure.sql_incremental import SqlRefreshCheckpoint
 from smaug.analysis.infrastructure.sql_price_history import SqlPriceHistoryRepository
 from smaug.analysis.infrastructure.sql_price_refresh import (
     SqlPriceRefreshRepository,
@@ -80,6 +96,10 @@ from smaug.analysis.infrastructure.sql_repository import SqlAlchemyAnalysisRepos
 from smaug.analysis.infrastructure.succession import (
     CodeSuccession,
     SuccessionPriceProvider,
+)
+from smaug.ingestion.application.disclosures import (
+    SyncFinancialDisclosures,
+    sync_identity_archives,
 )
 from smaug.ingestion.application.failures import IngestionFailureService
 from smaug.ingestion.application.ingest import (
@@ -96,11 +116,21 @@ from smaug.ingestion.application.report import (
     TickerReport,
 )
 from smaug.ingestion.application.runs import IngestionRunService
+from smaug.ingestion.application.source_inputs import (
+    MirrorSourceInputs,
+    PrepareSourceInputsUseCase,
+    SyncCotahistUseCase,
+)
 from smaug.ingestion.application.validation import (
     IngestionValidationService,
     RunValidationReporter,
 )
-from smaug.ingestion.domain.failures import FailureOccurrence
+from smaug.ingestion.domain.disclosures import (
+    PUBLISHED_YEARS,
+    SYNC_RUN_PREFIX,
+    DisclosureIssuer,
+)
+from smaug.ingestion.domain.failures import FailureOccurrence, IngestionFailureClass
 from smaug.ingestion.domain.ports import B3TapeObservation, RawDataSource
 from smaug.ingestion.domain.preparation import preparation_batches
 from smaug.ingestion.domain.repositories import RawIngestionRepository
@@ -148,6 +178,10 @@ from smaug.ingestion.infrastructure.cvm_capital import (
     CvmCapitalSource,
     CvmTreasurySource,
 )
+from smaug.ingestion.infrastructure.cvm_disclosures import (
+    CvmDisclosureSource,
+    CvmIdentitySource,
+)
 from smaug.ingestion.infrastructure.cvm_free_float import (
     FREE_FLOAT_MODULE,
     CvmFreeFloatSource,
@@ -156,11 +190,16 @@ from smaug.ingestion.infrastructure.cvm_shareholder_position import (
     SHAREHOLDER_POSITION_MODULE,
     CvmShareholderPositionSource,
 )
-from smaug.ingestion.infrastructure.cvm_source import CvmDataSource, CvmDocument
+from smaug.ingestion.infrastructure.cvm_source import (
+    STATEMENT_MODULES,
+    CvmDataSource,
+    CvmDocument,
+)
 from smaug.ingestion.infrastructure.cvm_tag_along import (
     TAG_ALONG_MODULE,
     CvmTagAlongSource,
 )
+from smaug.ingestion.infrastructure.disclosures import MongoDisclosureInventory
 from smaug.ingestion.infrastructure.repositories import (
     BeanieIngestionFailureRepository,
     BeanieIngestionRunRepository,
@@ -168,6 +207,17 @@ from smaug.ingestion.infrastructure.repositories import (
     BeanieRawIngestionRepository,
 )
 from smaug.ingestion.infrastructure.routed_source import RoutedDataSource
+from smaug.ingestion.infrastructure.source_input_acquisition import (
+    PublicSourceInputAcquirer,
+)
+from smaug.ingestion.infrastructure.source_inputs import (
+    LocalSourceInputReader,
+    MongoSourceInputRepository,
+)
+from smaug.ingestion.infrastructure.source_retention import (
+    InstallationSourceSession,
+    installation_source_lock,
+)
 from smaug.portfolio.application.refresh_taxonomy import (
     RefreshTaxonomyUseCase,
     TaxonomyDrift,
@@ -211,29 +261,147 @@ from smaug.portfolio.infrastructure.cvm_registry import (
     CVM_FCA_BASE_URL,
     CvmCompanyRegistry,
 )
-from smaug.portfolio.infrastructure.cvm_securities import CvmSecurityHistory
 from smaug.portfolio.infrastructure.fca_placeholders import (
     FcaPlaceholderRecovery,
     OfficialRegistrant,
     OfficialSecurityCode,
     QuoteSeries,
 )
-from smaug.shared.artifacts import SourceArtifact, SourceArtifactStore
+from smaug.portfolio.infrastructure.fca_registry import FcaCompanyRegistry
+from smaug.portfolio.infrastructure.mongo_listing import MongoRegistrantResolver
+from smaug.portfolio.infrastructure.mongo_registry import (
+    MongoCompanyRegistry,
+    MongoSecurityHistory,
+)
+from smaug.shared.artifacts import ArtifactObserver, SourceArtifact, SourceArtifactStore
 from smaug.shared.build import application_commit
 from smaug.shared.config import Settings, get_settings
 from smaug.shared.db import init_database
 from smaug.shared.errors import (
     IneligibleInstrumentError,
     SmaugError,
+    SourceError,
     UnknownTickerError,
 )
 from smaug.shared.events import EventBus
 from smaug.shared.local_artifacts import LocalSourceArtifactStore
 from smaug.shared.logging import get_logger
 from smaug.shared.preparation import PreparationStep, prepare_data
+from smaug.shared.source_inputs import MongoSourceInputs, SourceCollection
 from smaug.shared.sql_db import create_engine, create_session_factory
 
+_source_session: ContextVar[InstallationSourceSession | None] = ContextVar(
+    "source_session", default=None
+)
+_source_workspace_lock: ContextVar[BinaryIO | None] = ContextVar(
+    "source_workspace_lock", default=None
+)
+
+
+def _ingestion_settings() -> Settings:
+    session = _source_session.get()
+    return session.settings if session is not None else get_settings()
+
+
+def _source_store(
+    http: httpx.AsyncClient,
+    settings: Settings,
+    *,
+    observer: ArtifactObserver | None = None,
+) -> LocalSourceArtifactStore:
+    session = _source_session.get()
+    return LocalSourceArtifactStore(
+        http,
+        settings.source_artifact_dir,
+        observer=observer,
+        observations=session.observations if session is not None else None,
+    )
+
+
+def _retained_sources[**P](
+    operation: Callable[P, Awaitable[int]],
+    *,
+    reconcile_archives: bool = True,
+) -> Callable[P, Coroutine[Any, Any, int]]:
+    @wraps(operation)
+    async def execute(*args: P.args, **kwargs: P.kwargs) -> int:
+        settings = get_settings()
+        if (
+            _source_session.get() is not None
+            or settings.runtime_context == "development"
+        ):
+            return await operation(*args, **kwargs)
+        bound = inspect.signature(operation).bind(*args, **kwargs)
+        bound.apply_defaults()
+        scope = hashlib.sha256(
+            json.dumps(
+                {
+                    "operation": operation.__name__,
+                    "database": [settings.mongo_uri, settings.mongo_db],
+                    "configuration": [
+                        settings.cvm_document,
+                        settings.cvm_year,
+                        settings.cvm_fca_year,
+                        settings.cvm_modules,
+                    ],
+                    "parameters": {
+                        key: value
+                        for key, value in bound.arguments.items()
+                        if key not in {"verbose", "concurrency", "retry_failure_ids"}
+                    },
+                },
+                default=str,
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+        client = await init_database(settings)
+        try:
+            async with InstallationSourceSession(
+                settings,
+                client[settings.mongo_db],
+                scope=scope,
+                operation=operation.__name__,
+                resume_run_id=str(bound.arguments["run_id"])
+                if operation.__name__ == "_run_ingestion_resume"
+                else None,
+                workspace_lock=_source_workspace_lock.get(),
+            ) as session:
+                token = _source_session.set(session)
+                try:
+                    result = await operation(*args, **kwargs)
+                    if result == 0:
+                        await session.complete(reconcile_archives=reconcile_archives)
+                    return result
+                finally:
+                    _source_session.reset(token)
+        finally:
+            await client.close()
+
+    return execute
+
+
 app = typer.Typer(help="smaug — CVM/B3 ingestion and indicator analysis.")
+
+
+@app.command("mirror-inputs")
+def mirror_inputs(
+    paths: Annotated[
+        list[Path], typer.Argument(exists=True, dir_okay=False, readable=True)
+    ],
+) -> None:
+    """Mirror existing CVM/B3 ZIPs offline, preserving development files."""
+    _guarded(_mirror_inputs(paths))
+
+
+async def _mirror_inputs(paths: list[Path]) -> None:
+    client = await init_database(get_settings())
+    try:
+        use_case = MirrorSourceInputs(MongoSourceInputRepository())
+        for path in paths:
+            created = await use_case.execute(LocalSourceInputReader(path))
+            typer.echo(f"{path.name}: {'mirrored' if created else 'already mirrored'}")
+    finally:
+        await client.close()
 
 
 @app.command()
@@ -321,7 +489,7 @@ def _resolve_scope(
     return tickers, all_listed or not tickers
 
 
-async def _registry_identities(
+async def _ingestion_registry_identities(
     settings: Settings,
     http: httpx.AsyncClient,
     tickers: tuple[str, ...],
@@ -348,19 +516,60 @@ async def _registry_identities(
         cache_dir=settings.cvm_cache_dir,
         artifact_store=artifact_store,
     )
-    _configure_placeholder_recovery(registry, settings, http)
+    _configure_ingestion_placeholder_recovery(registry, settings, http)
     identities = await registry.resolve_all(tickers)
     await _remember_placeholder_report(registry, placeholder_reports)
     if fca_provenance is not None:
         _remember_fca_provenance(fca_provenance, await registry.provenance())
-    for ticker in tickers:
-        identity = identities.get(ticker)
-        if identity is None:
-            raise UnknownTickerError(ticker)
-        exclusion = fundamental_exclusion(identity)
-        if exclusion is not None:
-            raise IneligibleInstrumentError(ticker, exclusion)
     return identities
+
+
+async def _registry_identities(
+    settings: Settings,
+    inputs: MongoSourceInputs,
+    listings: SourceCollection,
+    tickers: tuple[str, ...],
+    fca_provenance: list[FcaSnapshotProvenance] | None = None,
+    placeholder_reports: list[FcaPlaceholderReport] | None = None,
+    fca_year: int | None = None,
+    archive: QuoteArchive | None = None,
+    *,
+    strict: bool = True,
+) -> dict[str, CompanyIdentity]:
+    """Resolve every requested ticker via the CVM FCA registry (#212).
+
+    The registry reads the independently configured current FCA snapshot;
+    ``settings.cvm_year`` remains reserved for the accounting archive selected
+    by the caller.
+
+    No hand-picked shortcut: every ticker, including the nine that used to skip
+    this call, resolves through the pinned MongoDB FCA snapshot. A ticker that
+    resolves nowhere is a user error — a typo, or a company CVM does not list.
+    A known security outside current fundamental analysis is rejected separately,
+    naming its FCA type or trading end date (ADR 0053).
+    """
+    registry = MongoCompanyRegistry(inputs, year=fca_year or settings.cvm_fca_year)
+    _configure_placeholder_recovery(registry, inputs, listings, archive=archive)
+    identities = await registry.resolve_all(tickers)
+    await _remember_placeholder_report(registry, placeholder_reports)
+    if fca_provenance is not None:
+        _remember_fca_provenance(fca_provenance, await registry.provenance())
+    if strict:
+        for ticker in tickers:
+            if error := _ticker_identity_error(ticker, identities):
+                raise error
+    return identities
+
+
+def _ticker_identity_error(
+    ticker: str, identities: Mapping[str, CompanyIdentity]
+) -> SmaugError | None:
+    identity = identities.get(ticker)
+    if identity is None:
+        return UnknownTickerError(ticker)
+    if exclusion := fundamental_exclusion(identity):
+        return IneligibleInstrumentError(ticker, exclusion)
+    return None
 
 
 def _sector_resolver(
@@ -594,12 +803,12 @@ async def _cvm_key_maps(
     artifact_store: SourceArtifactStore,
     fca_provenance: list[FcaSnapshotProvenance] | None = None,
     fca_year: int | None = None,
-) -> tuple[dict[str, str], dict[str, str]]:
+) -> tuple[dict[str, str], dict[str, str], dict[str, SmaugError]]:
     """The ticker -> CD_CVM and ticker -> CNPJ maps the CVM sources need.
 
     Registry-resolved for every ticker, unconditionally (#212).
     """
-    identities = await _registry_identities(
+    identities = await _ingestion_registry_identities(
         settings,
         http,
         tickers,
@@ -607,9 +816,14 @@ async def _cvm_key_maps(
         fca_provenance=fca_provenance,
         fca_year=fca_year,
     )
-    code = {t: i.cd_cvm for t, i in identities.items()}
-    cnpj = {t: i.cnpj for t, i in identities.items()}
-    return code, cnpj
+    errors = {
+        ticker: error
+        for ticker in tickers
+        if (error := _ticker_identity_error(ticker, identities))
+    }
+    code = {t: i.cd_cvm for t, i in identities.items() if t not in errors}
+    cnpj = {t: i.cnpj for t, i in identities.items() if t not in errors}
+    return code, cnpj, errors
 
 
 @app.command()
@@ -647,6 +861,7 @@ def prepare(
     raise typer.Exit(code=result)
 
 
+@_retained_sources
 async def _run_prepare(state_file: Path) -> int:
     async with httpx.AsyncClient(timeout=60.0) as http:
         batches = preparation_batches(await CvmArchiveCatalog(http).discover())
@@ -667,6 +882,7 @@ async def _run_prepare(state_file: Path) -> int:
         )
         for batch in batches
     ]
+    steps.insert(0, PreparationStep("source-inputs", _run_prepare_source_inputs))
     steps.extend(
         (
             PreparationStep("analysis", partial(_run_analyze, (), whole_exchange=True)),
@@ -686,6 +902,80 @@ async def _run_prepare(state_file: Path) -> int:
         operation_log=state_file.with_name("preparation.log"),
         progress=partial(print, file=sys.stdout, flush=True),
     )
+
+
+@_retained_sources
+async def _run_prepare_source_inputs() -> int:
+    settings = _ingestion_settings()
+    client = await init_database(settings)
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as http:
+            store = _source_store(http, settings)
+            use_case = PrepareSourceInputsUseCase(
+                PublicSourceInputAcquirer(
+                    store,
+                    fca_base_url=CVM_FCA_BASE_URL,
+                    b3_base_url=settings.b3_series_base_url,
+                ),
+                MirrorSourceInputs(MongoSourceInputRepository()),
+            )
+            await use_case.execute(
+                fca_through=settings.cvm_fca_year,
+                prices_through=max(settings.cvm_fca_year, date.today().year),
+            )
+        return 0
+    finally:
+        await client.close()
+
+
+async def _mirror_cotahist() -> int:
+    settings = _ingestion_settings()
+    client = await init_database(settings)
+    try:
+        database = client[settings.mongo_db]
+        archives = database["source_input_archives"]
+        rows = database["source_input_rows"]
+        coverage = await MongoSourceInputs(archives, rows).pin()
+        repository = MongoSourceInputRepository(archives, rows)
+        session = _source_session.get()
+        async with httpx.AsyncClient(timeout=60.0) as http:
+            sync = SyncCotahistUseCase(
+                PublicSourceInputAcquirer(
+                    _source_store(http, settings),
+                    fca_base_url=CVM_FCA_BASE_URL,
+                    b3_base_url=settings.b3_series_base_url,
+                ),
+                session.mirror
+                if session is not None
+                else MirrorSourceInputs(repository),
+            )
+            await sync.execute(
+                {
+                    year: partial(
+                        repository.cotahist_sessions,
+                        revision.artifact_id,
+                        revision.parser_version,
+                    )
+                    for (dataset, year), revision in coverage.items()
+                    if dataset == "COTAHIST"
+                },
+                through=date.today().year,
+                retry_years=frozenset(
+                    year
+                    for (dataset, year), revision in coverage.items()
+                    if dataset == "COTAHIST"
+                    and (
+                        revision.rejected_price_codes
+                        or revision.unscoped_price_rejection
+                    )
+                ),
+            )
+        return 0
+    finally:
+        await client.close()
+
+
+_run_sync_cotahist = _retained_sources(_mirror_cotahist, reconcile_archives=False)
 
 
 async def _verify_prepared_data() -> int:
@@ -835,12 +1125,13 @@ def capital_subclass_backfill(
     raise typer.Exit(code=exit_code)
 
 
+@_retained_sources
 async def _run_capital_subclass_backfill(*, verbose: bool) -> int:
     """Prove the complete #303 manifest before entering any Mongo write path."""
-    settings = get_settings()
+    settings = _ingestion_settings()
     grouped = targets_by_year()
     async with httpx.AsyncClient(timeout=30.0) as http:
-        artifact_store = LocalSourceArtifactStore(http, settings.source_artifact_dir)
+        artifact_store = _source_store(http, settings)
         for targets in grouped.values():
             source = _capital_subclass_source(
                 settings,
@@ -914,6 +1205,7 @@ def ingestion_resume(
     raise typer.Exit(code=exit_code)
 
 
+@_retained_sources
 async def _run_ingestion_resume(run_id: str, retry_permanent: bool) -> int:
     """Select one run's safe retries and compose a new, narrower ingestion run."""
     settings = get_settings()
@@ -1162,6 +1454,7 @@ def _capital_subclass_source(
     return AuditedCapitalSubclassSource(source, targets)
 
 
+@_retained_sources
 async def _run_ingest(
     tickers: tuple[str, ...],
     *,
@@ -1181,7 +1474,7 @@ async def _run_ingest(
     capital_subclass_targets: Mapping[int, tuple[CapitalSubclassBackfillTarget, ...]]
     | None = None,
 ) -> int:
-    settings = get_settings()
+    settings = _ingestion_settings()
     tickers = tuple(dict.fromkeys(tickers))
     active_modules = modules or tuple(settings.cvm_modules)
     retry_failure_ids = retry_failure_ids or {}
@@ -1216,6 +1509,9 @@ async def _run_ingest(
     ) -> None:
         nonlocal completed_run_id
         completed_run_id = run_id
+        session = _source_session.get()
+        if session is not None:
+            await session.record_run(run_id)
 
         async def outcome_sink(outcome: FetchOutcome) -> None:
             outcomes.append(outcome)
@@ -1231,15 +1527,15 @@ async def _run_ingest(
 
         async with httpx.AsyncClient(timeout=30.0) as http:
             validation_reporter = RunValidationReporter(validation_service, run_id)
+            source_input_mirror = MirrorSourceInputs(MongoSourceInputRepository())
 
             async def artifact_observer(artifact: SourceArtifact) -> None:
                 await run_service.record_artifact(run_id, artifact.artifact_id)
+                await source_input_mirror.execute(
+                    LocalSourceInputReader(artifact.path, artifact=artifact)
+                )
 
-            artifact_store = LocalSourceArtifactStore(
-                http,
-                settings.source_artifact_dir,
-                observer=artifact_observer,
-            )
+            artifact_store = _source_store(http, settings, observer=artifact_observer)
             companies = (
                 await _universe(
                     settings,
@@ -1392,8 +1688,7 @@ async def _ingest_one_year(
     The archive is downloaded and indexed once here and then serves every company
     in it, which is why a year costs seconds of CPU rather than a request each.
     """
-    # Resolve the registrant keys up front: an unknown ticker is a user error
-    # rejected before any statement download (#60), not a 404-skip.
+    identity_errors: dict[str, SmaugError] = {}
     if capital_subclass_targets:
         code_map = {target.ticker: target.cd_cvm for target in capital_subclass_targets}
         cnpj_map = {target.ticker: target.cnpj for target in capital_subclass_targets}
@@ -1403,7 +1698,7 @@ async def _ingest_one_year(
         cnpj_map = {c.ticker: c.cnpj for c in companies}
         wanted = tuple(c.ticker for c in companies)
     else:
-        code_map, cnpj_map = await _cvm_key_maps(
+        code_map, cnpj_map, identity_errors = await _cvm_key_maps(
             settings,
             http,
             tickers,
@@ -1411,14 +1706,14 @@ async def _ingest_one_year(
             fca_provenance=fca_provenance,
             fca_year=identity_year,
         )
-        wanted = tickers
+        wanted = tuple(ticker for ticker in tickers if ticker not in identity_errors)
 
     recovery = None
     if reused_root_recovery:
         recovery = B3ReusedRootRecovery(
             ticker_to_code=code_map,
             ticker_to_cnpj=cnpj_map,
-            tape=_CotahistTapeAdapter(_build_archive(settings, http)),
+            tape=_CotahistTapeAdapter(_build_ingestion_archive(settings, http)),
         )
     source = _build_data_source(
         settings,
@@ -1446,7 +1741,11 @@ async def _ingest_one_year(
         )
     plan = dict.fromkeys(wanted, modules)
     if call_plan is not None:
-        plan = call_plan
+        plan = {
+            ticker: owed
+            for ticker, owed in call_plan.items()
+            if ticker not in identity_errors
+        }
     elif whole_exchange and not force:
         plan = await _work_plan(
             repository, source, wanted, code_map, modules, artifacts=artifacts
@@ -1485,6 +1784,28 @@ async def _ingest_one_year(
     )
 
     outcomes: list[FetchOutcome] = []
+    for ticker, error in identity_errors.items():
+        now = datetime.now(UTC)
+        for module in modules if call_plan is None else call_plan.get(ticker, ()):
+            record = FetchOutcome(ticker, module, OutcomeStatus.ERROR, None, str(error))
+            await outcome_sink(record)
+            outcomes.append(record)
+            await failure_sink(
+                FailureOccurrence(
+                    ticker=ticker,
+                    registrant=None,
+                    source=sources[module],
+                    module=module,
+                    year=effective_year,
+                    artifact_id=None,
+                    parser=parsers[module],
+                    failure_class=IngestionFailureClass.PERMANENT,
+                    attempt_count=1,
+                    first_failed_at=now,
+                    last_failed_at=now,
+                    detail=str(error),
+                )
+            )
     for owed, tickers in _by_owed_modules(plan):
         use_case = IngestPortfolioUseCase(
             client=source,
@@ -1737,11 +2058,16 @@ async def _run_report(
     settings = get_settings()
     client = await init_database(settings)
     try:
-        async with httpx.AsyncClient(timeout=30.0) as http:
-            if whole_exchange:
-                tickers, identities = await _universe_tickers(settings, http)
-            else:
-                identities = await _registry_identities(settings, http, tickers)
+        inputs = MongoSourceInputs(
+            client[settings.mongo_db]["source_input_archives"],
+            client[settings.mongo_db]["source_input_rows"],
+        )
+        await inputs.pin()
+        listings = client[settings.mongo_db]["raw_ingestions"]
+        if whole_exchange:
+            tickers, identities = await _universe_tickers(settings, inputs, listings)
+        else:
+            identities = await _registry_identities(settings, inputs, listings, tickers)
         use_case = CompletenessReportUseCase(
             repository=BeanieRawIngestionRepository(),
             modules=settings.cvm_modules,
@@ -1785,8 +2111,8 @@ def analyze(
 
     ``--all`` analyses every traded code rather than every company: a company's
     classes share one filing but not one price, so ELET3 and ELET6 are two
-    different answers to "what is this worth". It runs sequentially — measured at
-    about six seconds a code, with no sign of the price sources rate-limiting.
+    different answers to "what is this worth". It reuses the run's pinned source
+    reads and persists each ticker's views atomically.
     With no flags, the command analyzes the complete traded-code universe, the
     same scope selected explicitly by ``--all``.
     """
@@ -1794,14 +2120,177 @@ def analyze(
         raise typer.BadParameter("--price-history-since cannot be in the future")
     tickers, whole_exchange = _resolve_scope(ticker, all_listed)
     exit_code = _guarded(
-        _run_analyze(
-            tickers,
-            whole_exchange=whole_exchange,
-            verbose=verbose,
-            price_history_since=price_history_since if price_history_only else None,
+        _with_refresh_lock(
+            partial(
+                _run_analyze,
+                tickers,
+                whole_exchange=whole_exchange,
+                verbose=verbose,
+                price_history_since=price_history_since if price_history_only else None,
+            )
         )
     )
     raise typer.Exit(code=exit_code)
+
+
+@app.command()
+def sync_fundamentals() -> None:
+    """Sync pending financial disclosures and related CVM evidence into MongoDB."""
+    raise typer.Exit(code=_guarded(_run_sync_fundamentals()))
+
+
+async def _with_refresh_lock[T](operation: Callable[[], Awaitable[T]]) -> T:
+    engine = create_engine(get_settings())
+    try:
+        async with price_refresh_lock(engine, wait=True):
+            return await operation()
+    finally:
+        await engine.dispose()
+
+
+async def _run_sync_fundamentals() -> int:
+    settings = _ingestion_settings()
+    client = await init_database(settings)
+    try:
+        database = client[settings.mongo_db]
+        now = datetime.now(UTC)
+        runs = IngestionRunService(
+            BeanieIngestionRunRepository(),
+            id_factory=lambda: f"{SYNC_RUN_PREFIX}{uuid4()}",
+        )
+        validations = IngestionValidationService(BeanieIngestionValidationRepository())
+        inventory = MongoDisclosureInventory(
+            database["raw_ingestions"], database["financial_disclosure_status"]
+        )
+        years = range(now.year - PUBLISHED_YEARS + 1, now.year + 1)
+        if not await inventory.any_due(years, now):
+            return 0
+
+        async def sync(
+            run_id: str, outcome: Callable[[FetchOutcome], Awaitable[None]]
+        ) -> int:
+            session = _source_session.get()
+            if session is not None:
+                await session.record_run(run_id)
+
+            async def observe(artifact: SourceArtifact) -> None:
+                if session is not None:
+                    # FCA is admitted explicitly. The other archives are
+                    # mirrored through their targeted filing parsers.
+                    await session.observe_artifact(artifact, mirror_rows=False)
+                await runs.record_artifact(run_id, artifact.artifact_id)
+
+            async with httpx.AsyncClient(timeout=30) as http:
+                with httpx.Client(timeout=30) as catalog_http:
+                    store = _source_store(http, settings, observer=observe)
+                    archives = database["source_input_archives"]
+                    rows = database["source_input_rows"]
+                    identity_failures = await sync_identity_archives(
+                        inventory,
+                        CvmIdentitySource(
+                            CvmDisclosureSource(
+                                catalog_http,
+                                http,
+                                store,
+                                (),
+                                cache_dir=settings.cvm_cache_dir,
+                            ),
+                            MongoSourceInputs(archives, rows),
+                            store,
+                            MirrorSourceInputs(MongoSourceInputRepository()).execute,
+                            begin_materialization=inventory.begin_materialization,
+                        ),
+                        now,
+                    )
+                    tickers, identities = await _universe_tickers(
+                        settings,
+                        MongoSourceInputs(archives, rows),
+                        database["raw_ingestions"],
+                    )
+                    issuers: dict[str, DisclosureIssuer] = {}
+                    for ticker in tickers:
+                        identity = identities[ticker]
+                        issuers.setdefault(
+                            identity.cd_cvm,
+                            DisclosureIssuer(
+                                identity.cd_cvm,
+                                ticker,
+                                identity.cnpj,
+                                identity.listed_since,
+                            ),
+                        )
+                    await runs.resolve_tickers(run_id, tickers)
+                    source = CvmDisclosureSource(
+                        catalog_http,
+                        http,
+                        store,
+                        tuple(issuers.values()),
+                        cache_dir=settings.cvm_cache_dir,
+                        validation_reporter=RunValidationReporter(validations, run_id),
+                    )
+                    result = await SyncFinancialDisclosures(
+                        inventory, source, BeanieRawIngestionRepository(), EventBus()
+                    ).execute(tuple(issuers.values()), today=now.date(), run_id=run_id)
+            failures = result.failures + identity_failures
+            typer.echo(
+                f"Disclosure archives checked: {result.archives_checked}. "
+                f"Filings updated: {result.filings_updated}. "
+                f"Rows stored: {result.rows_stored}. Failures: {failures}. "
+                f"Issuer failures: {len(result.issuer_errors)}."
+            )
+            for ticker, archive, error in result.issuer_errors:
+                await outcome(
+                    FetchOutcome(ticker, archive, OutcomeStatus.ERROR, None, error)
+                )
+            if failures:
+                await outcome(
+                    FetchOutcome(
+                        "*",
+                        "CVM",
+                        OutcomeStatus.ERROR,
+                        None,
+                        f"{failures} CVM archives failed",
+                    )
+                )
+            return int(bool(failures))
+
+        return await runs.execute(
+            IngestionRunParameters(
+                ticker_scope=TickerScope.ALL,
+                tickers=(),
+                years=tuple(years),
+                document="ITR/DFP/FRE/FCA",
+                modules=(
+                    *STATEMENT_MODULES,
+                    TREASURY_MODULE,
+                    CAPITAL_MODULE,
+                    CAPITAL_EVENT_MODULE,
+                    FREE_FLOAT_MODULE,
+                    SHAREHOLDER_POSITION_MODULE,
+                    TAG_ALONG_MODULE,
+                ),
+                force=False,
+                verbose=False,
+            ),
+            application_commit=application_commit(),
+            parsers=(
+                CvmDataSource.parser_identity,
+                CvmTreasurySource.parser_identity,
+                CvmCapitalSource.parser_identity,
+                CvmCapitalEventSource.parser_identity,
+                CvmFreeFloatSource.parser_identity,
+                CvmShareholderPositionSource.parser_identity,
+                CvmTagAlongSource.parser_identity,
+            ),
+            operation=sync,
+        )
+    finally:
+        await client.close()
+
+
+_run_sync_fundamentals = _retained_sources(
+    _run_sync_fundamentals, reconcile_archives=False
+)
 
 
 @app.command()
@@ -1814,7 +2303,17 @@ def sync_prices(
     raise typer.Exit(code=_guarded(_run_price_check(force=force)))
 
 
-async def _run_price_check(*, force: bool = False) -> int:
+@app.command()
+def sync_updates(
+    force: bool = typer.Option(
+        False, "--force", help="Check now despite the interval."
+    ),
+) -> None:
+    """Synchronize public sources and publish affected analyses and price histories."""
+    raise typer.Exit(code=_guarded(_run_price_check(force=force, fundamentals=True)))
+
+
+async def _run_price_check(*, force: bool = False, fundamentals: bool = False) -> int:
     settings = get_settings()
     engine = create_engine(settings)
     try:
@@ -1822,29 +2321,162 @@ async def _run_price_check(*, force: bool = False) -> int:
             if not locked:
                 return 0
             repository = SqlAlchemyAnalysisRepository(create_session_factory(engine))
-            if not await repository.all_latest():
+            if not await repository.has_latest():
                 return 0
             refresh_status = SqlPriceRefreshRepository(create_session_factory(engine))
-            return await CheckPricesUseCase(
+            check = CheckPricesUseCase(
                 refresh_status,
-                lambda: _run_analyze(
-                    (),
-                    whole_exchange=True,
-                    refresh_prices=True,
-                    refresh_status_repository=refresh_status,
+                partial(
+                    _refresh_with_source_lock,
+                    engine,
+                    refresh_status,
+                    fundamentals=fundamentals,
                 ),
                 timedelta(seconds=settings.price_refresh_interval_seconds),
-            ).execute(force=force)
+            )
+            return await check.execute(force=force)
     finally:
         await engine.dispose()
 
 
+async def _refresh_with_source_lock(
+    engine: AsyncEngine, status: PriceRefreshStatusRepository, *, fundamentals: bool
+) -> int:
+    settings = get_settings()
+    if settings.runtime_context == "development":
+        return await _refresh_mirrored_prices(engine, status, fundamentals=fundamentals)
+    with installation_source_lock(Path(settings.source_artifact_dir).resolve()) as lock:
+        # The refresh steps borrow this lock so a separate ingestion command
+        # cannot change the mirror between synchronization and publication.
+        token = _source_workspace_lock.set(lock)
+        try:
+            return await _refresh_mirrored_prices(
+                engine, status, fundamentals=fundamentals
+            )
+        finally:
+            _source_workspace_lock.reset(token)
+
+
+async def _refresh_mirrored_prices(
+    engine: AsyncEngine,
+    status: PriceRefreshStatusRepository,
+    *,
+    fundamentals: bool = False,
+) -> int:
+    settings = get_settings()
+    mongo = await init_database(settings)
+    database = mongo[settings.mongo_db]
+    inputs = MongoRefreshInputs(database)
+    inventory = MongoDisclosureInventory(
+        database["raw_ingestions"], database["financial_disclosure_status"]
+    )
+    checkpoints = SqlRefreshCheckpoint(create_session_factory(engine))
+
+    async def changes(
+        previous: RefreshCheckpoint, current: RefreshCheckpoint
+    ) -> RefreshScope:
+        return replace(
+            await inputs.changes(previous, current),
+            ingestion_errors=await inventory.issuer_errors(),
+        )
+
+    async def sync_prices() -> int:
+        try:
+            result = await _run_sync_cotahist()
+            if result:
+                raise SourceError("cotahist_sync_incomplete")
+        except Exception:
+            await status.save(
+                replace(
+                    await status.read(),
+                    issues=(PriceRefreshIssue("B3", "source_error"),),
+                )
+            )
+            raise
+        return result
+
+    try:
+        previous = await checkpoints.read()
+        if previous is None:
+            # Imported analysis already represents the installed archives. Phase 8's
+            # standalone filing rows may still be waiting for their first publication.
+            previous = replace(await inputs.checkpoint(), raw_id=None)
+            await checkpoints.save(previous)
+        return await refresh_incrementally(
+            previous,
+            sync_prices=sync_prices,
+            sync_fundamentals=_run_sync_fundamentals if fundamentals else None,
+            checkpoint=inputs.checkpoint,
+            changes=changes,
+            has_unfinished_disclosures=inventory.has_unfinished_publication,
+            publish=partial(_publish_refresh, engine, status, previous),
+        )
+    finally:
+        await mongo.close()
+
+
+async def _publish_refresh(
+    engine: AsyncEngine,
+    status: PriceRefreshStatusRepository,
+    previous: RefreshCheckpoint,
+    current: RefreshCheckpoint,
+    scope: RefreshScope,
+) -> int:
+    if current == previous and not scope.ingestion_errors:
+        latest_status = await status.read()
+        await status.save(
+            replace(
+                latest_status,
+                updated_count=0,
+                unchanged_count=0,
+                issues=tuple(
+                    dict.fromkeys((*latest_status.issues, *scope.price_issues))
+                ),
+            )
+        )
+        return 0
+    async with engine.connect() as connection:
+        async with connection.begin() as transaction:
+            # Repository commits release savepoints. The outer transaction
+            # publishes histories and analysis views together after every check.
+            sessions = async_sessionmaker(
+                connection,
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            )
+            checkpoints = SqlRefreshCheckpoint(sessions)
+            await checkpoints.defer_ui_revision()
+            scope = replace(scope, retry_tickers=previous.retry_tickers)
+            if (
+                scope.issuers
+                or scope.compare_prices
+                or scope.retry_tickers
+                or scope.ingestion_errors
+            ):
+                result = await _run_analyze(
+                    (),
+                    refresh_prices=True,
+                    refresh_scope=scope,
+                    refresh_status_repository=status,
+                    write_sessions=sessions,
+                    group_transaction=connection.begin_nested,
+                )
+                if result:
+                    await transaction.rollback()
+                    return result
+                current_status = await status.read()
+                await checkpoints.save(
+                    replace(current, retry_tickers=current_status.retry_tickers),
+                    publish=bool(current_status.updated_count),
+                )
+            else:
+                await checkpoints.save(current)
+    return 0
+
+
 async def _security_resolvers(
     settings: Settings,
-    http: httpx.AsyncClient,
-    *,
-    artifact_store: SourceArtifactStore | None = None,
-    snapshot: FcaSnapshotProvenance | None = None,
+    inputs: MongoSourceInputs,
 ) -> tuple[
     SiblingCodesResolver,
     RegistrantNamesResolver,
@@ -1859,17 +2491,12 @@ async def _security_resolvers(
     confirms a code retired before that column existed, against the name B3
     printed beside it (#198).
     """
-    history = CvmSecurityHistory(
-        http,
-        # Through today rather than the mirrored year: a code renamed this year
-        # is named by no earlier archive, and the running year's file is skipped
-        # if CVM has not published it yet.
-        through=max(settings.cvm_fca_year, date.today().year),
-        cache_dir=settings.cvm_cache_dir,
-        artifact_store=artifact_store,
-        snapshot_year=snapshot.year if snapshot is not None else None,
-        snapshot_artifact_id=(snapshot.artifact_id if snapshot is not None else None),
+    revisions = await inputs.pin()
+    through = max(
+        (year for dataset, year in revisions if dataset == "FCA"),
+        default=settings.cvm_fca_year,
     )
+    history = MongoSecurityHistory(inputs, through=through)
     return (
         await history.resolver(),
         await history.names(),
@@ -1878,7 +2505,7 @@ async def _security_resolvers(
     )
 
 
-def _build_archive(
+def _build_ingestion_archive(
     settings: Settings, http: httpx.AsyncClient, *, refresh: bool = False
 ) -> CotahistArchive:
     """B3's quote series — the only thing that prices the analysis (ADR 0041).
@@ -1887,15 +2514,39 @@ def _build_archive(
     dates off it (ADR 0035) and the price side reads the closes, and they must
     not each stream the same gigabytes.
     """
+    session = _source_session.get()
     return CotahistArchive(
         http,
         cache_dir=settings.b3_cache_dir,
         refresh_current_year=refresh,
         base_url=settings.b3_series_base_url,
+        observer=session.observe_artifact if session is not None else None,
     )
 
 
+def _build_archive(inputs: MongoSourceInputs) -> MongoCotahistArchive:
+    return MongoCotahistArchive(inputs)
+
+
 def _configure_placeholder_recovery(
+    registry: MongoCompanyRegistry,
+    inputs: MongoSourceInputs,
+    listings: SourceCollection,
+    *,
+    archive: QuoteArchive | None = None,
+) -> None:
+    registry.set_placeholder_recoverer(
+        FcaPlaceholderRecovery(
+            MongoRegistrantResolver(listings),
+            _CotahistArchiveAdapter(
+                archive if archive is not None else _build_archive(inputs)
+            ),
+            snapshot_year=registry.snapshot_year,
+        )
+    )
+
+
+def _configure_ingestion_placeholder_recovery(
     registry: CvmCompanyRegistry,
     settings: Settings,
     http: httpx.AsyncClient,
@@ -1908,7 +2559,7 @@ def _configure_placeholder_recovery(
     setter(
         FcaPlaceholderRecovery(
             _B3RegistrantAdapter(b3),
-            _CotahistArchiveAdapter(_build_archive(settings, http)),
+            _CotahistArchiveAdapter(_build_ingestion_archive(settings, http)),
             snapshot_year=settings.cvm_fca_year,
         )
     )
@@ -1942,7 +2593,7 @@ class _B3RegistrantAdapter:
 class _CotahistArchiveAdapter:
     """Expose the existing COTAHIST reader through the portfolio boundary."""
 
-    archive: CotahistArchive
+    archive: QuoteArchive
 
     async def year(self, year: int) -> Mapping[str, QuoteSeries]:
         values = await self.archive.year(year)
@@ -1953,7 +2604,7 @@ class _CotahistArchiveAdapter:
 class _CotahistTapeAdapter:
     """Expose COTAHIST identity sessions to the targeted ingestion repair."""
 
-    archive: CotahistArchive
+    archive: QuoteArchive
 
     async def at(self, ticker: str, session: date) -> B3TapeObservation | None:
         code = ticker.strip().upper()
@@ -2058,7 +2709,7 @@ def _b3_field(company: B3ListedCompany, field: str) -> str | None:
 
 
 async def _remember_placeholder_report(
-    registry: CvmCompanyRegistry,
+    registry: FcaCompanyRegistry,
     collected: list[FcaPlaceholderReport] | None,
 ) -> None:
     if collected is None:
@@ -2072,7 +2723,7 @@ async def _remember_placeholder_report(
 
 def _build_price_provider(
     shares_reader: SharesReader,
-    archive: CotahistArchive,
+    archive: QuoteArchive,
     cash_events: CashEventReader,
     succession: CodeSuccession,
     unit_resolver: UnitResolver,
@@ -2119,177 +2770,280 @@ async def _run_analyze(
     verbose: bool = False,
     price_history_since: int | None = None,
     refresh_prices: bool = False,
+    refresh_scope: RefreshScope | None = None,
     refresh_status_repository: PriceRefreshStatusRepository | None = None,
+    write_sessions: async_sessionmaker[AsyncSession] | None = None,
+    group_transaction: Callable[[], AbstractAsyncContextManager[object]] = nullcontext,
 ) -> int:
     settings = get_settings()
     mongo = await init_database(settings)
     engine = create_engine(settings)
     session_factory = create_session_factory(engine)
     fca_provenance: list[FcaSnapshotProvenance] = []
+    unavailable: dict[str, tuple[NoAnalysisReason, str]] = {}
     try:
-        async with httpx.AsyncClient(timeout=30.0) as http:
-            artifact_store = LocalSourceArtifactStore(
-                http, settings.source_artifact_dir
+        inputs = MongoSourceInputs(
+            mongo[settings.mongo_db]["source_input_archives"],
+            mongo[settings.mongo_db]["source_input_rows"],
+        )
+        await inputs.pin()
+        # Identity recovery, share events and prices read the same as-traded tape.
+        archive = _build_archive(inputs)
+        if not refresh_prices and (whole_exchange or not tickers):
+            await archive.preload()
+        listings = mongo[settings.mongo_db]["raw_ingestions"]
+        refresh_issuers: dict[str, str] = {}
+        forced: frozenset[str] = frozenset()
+        if refresh_prices:
+            existing = await SqlAlchemyAnalysisRepository(session_factory).all_latest()
+            refresh_issuers = {a.ticker: a.cd_cvm for a in existing if a.cd_cvm}
+            tickers = tuple(sorted(a.ticker for a in existing))
+            registry = MongoCompanyRegistry(inputs, year=settings.cvm_fca_year)
+            _configure_placeholder_recovery(registry, inputs, listings, archive=archive)
+            identities = await registry.resolve_all(tickers)
+            refresh_issuers.update(
+                (ticker, identity.cd_cvm) for ticker, identity in identities.items()
             )
-            if whole_exchange or not tickers:
-                tickers, identities = await _universe_tickers(
-                    settings,
-                    http,
-                    fca_provenance=fca_provenance,
-                    artifact_store=artifact_store,
+            if refresh_scope is not None:
+                forced = (
+                    frozenset(
+                        ticker
+                        for ticker, code in refresh_issuers.items()
+                        if code in refresh_scope.issuers
+                    )
+                    | frozenset(
+                        a.ticker for a in existing if a.cd_cvm in refresh_scope.issuers
+                    )
+                    | refresh_scope.retry_tickers
                 )
-            else:
-                identities = await _registry_identities(
-                    settings,
-                    http,
-                    tickers,
-                    artifact_store=artifact_store,
-                    fca_provenance=fca_provenance,
-                )
-            if refresh_prices:
-                existing = await SqlAlchemyAnalysisRepository(
-                    session_factory
-                ).all_latest()
-                tickers = tuple(sorted(a.ticker for a in existing))
-                registry = CvmCompanyRegistry(
-                    http,
-                    year=settings.cvm_fca_year,
-                    cache_dir=settings.cvm_cache_dir,
-                    artifact_store=artifact_store,
-                )
-                _configure_placeholder_recovery(registry, settings, http)
-                identities = await registry.resolve_all(tickers)
-            # The reader keeps a five-value Sector (the internal regime hint); the
-            # stored analysis carries the B3 Classification (ADR 0024). Both are
-            # built from the same resolved identities.
-            registrant = _registrant_resolver(identities)
-            # One reader, wired twice: the use case divides the per-share
-            # indicators by its restated counts, and the price provider divides
-            # the as-traded price by the very same restatement (ADR 0027). The
-            # archive is built first because the reader dates that restatement
-            # off it, and the price provider then shares the same instance.
-            archive = _build_archive(settings, http, refresh=refresh_prices)
-            # One chain of trading codes per security, shared by the two readers
-            # that must not disagree about it: the price averages the joined
-            # sessions and the base-change reader dates the actions filed under
-            # the codes those sessions came from (ADR 0042).
-            (
-                siblings,
-                names,
-                historical_codes,
-                period_share_classes,
-            ) = await _security_resolvers(
+                if not refresh_scope.compare_prices:
+                    selected = forced | frozenset(
+                        ticker
+                        for ticker, code in refresh_issuers.items()
+                        if code in refresh_scope.ingestion_errors
+                    )
+                    issuers = {
+                        code
+                        for ticker, code in refresh_issuers.items()
+                        if ticker in selected
+                    }
+                    tickers = tuple(
+                        ticker
+                        for ticker in tickers
+                        if ticker in selected or refresh_issuers.get(ticker) in issuers
+                    )
+            if not tickers:
+                return 0
+        elif whole_exchange or not tickers:
+            tickers, identities = await _universe_tickers(
                 settings,
-                http,
-                artifact_store=artifact_store,
-                snapshot=fca_provenance[0] if fca_provenance else None,
+                inputs,
+                listings,
+                fca_provenance=fca_provenance,
+                archive=archive,
             )
-            succession = CodeSuccession(
-                archive,
-                siblings=siblings,
-                names=names,
-                listed_since=_listed_since_resolver(identities),
-            )
-            units = _unit_resolver(identities)
-            shares_reader = MongoSharesReader(
-                mongo[settings.mongo_db]["raw_ingestions"],
-                registrant_resolver=registrant,
-                validation_collection=mongo[settings.mongo_db]["ingestion_validations"],
-                # The *candidates*, not the joined chain: a seam the price will
-                # refuse is still the session an action took effect on, and this
-                # is the reader that dates it (ADR 0043).
-                base_changes=B3BaseChanges(archive, codes=succession.candidates),
-                unit_composition_resolver=_unit_composition_resolver(identities),
-                unit_resolver=units,
-            )
-            if price_history_since is not None:
-                history_builder = BuildPriceHistoryUseCase(
-                    SuccessionPriceProvider(
-                        B3PriceProvider(archive),
-                        succession,
-                        timeline=shares_reader.restatement_timeline,
-                    ),
-                    shares_reader,
-                    SqlPriceHistoryRepository(session_factory),
+        status = mongo[settings.mongo_db]["financial_disclosure_status"]
+        ingestion_errors = (
+            refresh_scope.ingestion_errors
+            if refresh_scope is not None
+            else await MongoDisclosureInventory(listings, status).issuer_errors()
+        )
+        blocked_issues: dict[str, PriceRefreshIssue] = {}
+        for ticker in tickers:
+            if error := _ticker_identity_error(ticker, identities):
+                reason = NoAnalysisReason.UNRESOLVED_SECURITY_IDENTITY
+                unavailable[ticker] = reason, str(error)
+                blocked_issues[ticker] = PriceRefreshIssue(
+                    ticker,
+                    "identity_unresolved",
+                    AnalysisStatus.SKIPPED,
+                    reason,
+                    str(error),
                 )
-                errors = 0
-                for symbol in tickers:
-                    try:
-                        history = await history_builder.execute(
-                            symbol, start_year=price_history_since
-                        )
-                        typer.echo(
-                            f"{symbol}: {len(history.points)} daily closes; "
-                            f"{len(history.gaps)} years without a resolved series"
-                        )
-                    except Exception as exc:
-                        errors += 1
-                        typer.echo(f"{symbol}: error: {exc}", err=True)
-                return 1 if errors else 0
-            cash_events = MongoCashEventReader(
-                mongo[settings.mongo_db]["raw_ingestions"],
-                registrant_resolver=registrant,
-                validation_collection=mongo[settings.mongo_db]["ingestion_validations"],
+            elif detail := ingestion_errors.get(identities[ticker].cd_cvm):
+                reason = NoAnalysisReason.SOURCE_INGESTION_DEFERRED
+                unavailable[ticker] = reason, detail
+                blocked_issues[ticker] = PriceRefreshIssue(
+                    ticker, "ingestion_deferred", AnalysisStatus.SKIPPED, reason, detail
+                )
+        else:
+            identities = await _registry_identities(
+                settings,
+                inputs,
+                listings,
+                tickers,
+                fca_provenance=fca_provenance,
+                archive=archive,
+                strict=False,
             )
-            analysis_repository = SqlAlchemyAnalysisRepository(session_factory)
-            use_case = AnalyzePortfolioUseCase(
-                governance_reader=MongoGovernanceReader(
-                    mongo[settings.mongo_db]["raw_ingestions"],
-                    registrant_resolver=registrant,
-                ),
-                reader=MongoFundamentalsReader(
-                    mongo[settings.mongo_db]["raw_ingestions"],
-                    sector_resolver=_sector_resolver(identities),
-                    registrant_resolver=registrant,
-                    issuer_resolver=_issuer_resolver(identities),
-                    per_share_resolver=_per_share_resolver(identities),
-                    per_share_classes_resolver=_per_share_classes_resolver(identities),
-                    period_share_classes_resolver=period_share_classes,
-                    per_share_rights_reason_resolver=_per_share_rights_reason_resolver(
-                        identities
+        # The reader keeps a five-value Sector (the internal regime hint); the
+        # stored analysis carries the B3 Classification (ADR 0024). Both are
+        # built from the same resolved identities.
+        registrant = _registrant_resolver(identities)
+        # One reader, wired twice: the use case divides the per-share
+        # indicators by its restated counts, and the price provider divides
+        # the as-traded price by the very same restatement (ADR 0027). The
+        # archive is built first because the reader dates that restatement
+        # off it, and the price provider then shares the same instance.
+        # One chain of trading codes per security, shared by the two readers
+        # that must not disagree about it: the price averages the joined
+        # sessions and the base-change reader dates the actions filed under
+        # the codes those sessions came from (ADR 0042).
+        (
+            siblings,
+            names,
+            historical_codes,
+            period_share_classes,
+        ) = await _security_resolvers(
+            settings,
+            inputs,
+        )
+        succession = CodeSuccession(
+            archive,
+            siblings=siblings,
+            names=names,
+            listed_since=_listed_since_resolver(identities),
+        )
+        class_mappings = _class_mappings_resolver(identities, historical_codes)
+        bad_codes, unknown_code = await inputs.price_rejections()
+        blocked = await _price_rejection_dependents(
+            tickers, bad_codes, unknown_code, class_mappings, succession
+        )
+        if refresh_scope is not None:
+            forced |= await _price_rejection_dependents(
+                tickers,
+                refresh_scope.previously_rejected_codes,
+                refresh_scope.previously_unscoped_price_rejection,
+                class_mappings,
+                succession,
+            )
+        if blocked and not refresh_prices:
+            logger.warning(
+                "Keeping published results for %s (COTAHIST contains rejected records)",
+                ", ".join(sorted(blocked)),
+            )
+            for ticker in blocked:
+                unavailable.setdefault(
+                    ticker,
+                    (
+                        NoAnalysisReason.REJECTED_PRICE_RECORD,
+                        "COTAHIST contains rejected records",
                     ),
-                ),
-                price_provider=_build_price_provider(
-                    shares_reader,
-                    archive,
-                    cash_events,
+                )
+        units = _unit_resolver(identities)
+        shares_reader = MongoSharesReader(
+            mongo[settings.mongo_db]["raw_ingestions"],
+            registrant_resolver=registrant,
+            validation_collection=mongo[settings.mongo_db]["ingestion_validations"],
+            # The *candidates*, not the joined chain: a seam the price will
+            # refuse is still the session an action took effect on, and this
+            # is the reader that dates it (ADR 0043).
+            base_changes=B3BaseChanges(archive, codes=succession.candidates),
+            unit_composition_resolver=_unit_composition_resolver(identities),
+            unit_resolver=units,
+        )
+        if price_history_since is not None:
+            history_builder = BuildPriceHistoryUseCase(
+                SuccessionPriceProvider(
+                    B3PriceProvider(archive),
                     succession,
-                    units,
+                    timeline=shares_reader.restatement_timeline,
                 ),
-                repository=analysis_repository,
-                shares_reader=shares_reader,
-                classification_resolver=_classification_resolver(identities),
-                ipo_date_resolver=_listed_since_resolver(identities),
-                classes_resolver=_classes_resolver(identities),
-                class_mapping_resolver=_class_mappings_resolver(
-                    identities, historical_codes
-                ),
-                cash_event_reader=cash_events,
-                per_share_resolver=_per_share_resolver(identities),
-                outcome_repository=analysis_repository,
+                shares_reader,
+                SqlPriceHistoryRepository(session_factory),
             )
-            if refresh_prices:
-                histories = SqlPriceHistoryRepository(session_factory)
-                builder = BuildPriceHistoryUseCase(
-                    SuccessionPriceProvider(
-                        B3PriceProvider(archive),
-                        succession,
-                        timeline=shares_reader.restatement_timeline,
-                    ),
-                    shares_reader,
-                    histories,
-                )
-                return await RefreshPricesUseCase(
-                    builder,
-                    histories,
-                    analysis_repository,
-                    _build_price_provider(
-                        shares_reader, archive, cash_events, succession, units
-                    ),
-                    use_case,
-                    status_repository=refresh_status_repository,
-                ).execute(tickers)
-            run = await use_case.execute(tickers)
+            errors = 0
+            for symbol in tickers:
+                if problem := unavailable.get(symbol):
+                    errors += 1
+                    typer.echo(f"{symbol}: {problem[0].value}: {problem[1]}", err=True)
+                    continue
+                try:
+                    history = await history_builder.execute(
+                        symbol, start_year=price_history_since
+                    )
+                    typer.echo(
+                        f"{symbol}: {len(history.points)} daily closes; "
+                        f"{len(history.gaps)} years without a resolved series"
+                    )
+                except Exception as exc:
+                    errors += 1
+                    typer.echo(f"{symbol}: error: {exc}", err=True)
+            return 1 if errors else 0
+        cash_events = MongoCashEventReader(
+            mongo[settings.mongo_db]["raw_ingestions"],
+            registrant_resolver=registrant,
+            validation_collection=mongo[settings.mongo_db]["ingestion_validations"],
+        )
+        analysis_repository = SqlAlchemyAnalysisRepository(
+            write_sessions or session_factory
+        )
+        use_case = AnalyzePortfolioUseCase(
+            governance_reader=MongoGovernanceReader(
+                mongo[settings.mongo_db]["raw_ingestions"],
+                registrant_resolver=registrant,
+            ),
+            reader=MongoFundamentalsReader(
+                mongo[settings.mongo_db]["raw_ingestions"],
+                sector_resolver=_sector_resolver(identities),
+                registrant_resolver=registrant,
+                issuer_resolver=_issuer_resolver(identities),
+                per_share_resolver=_per_share_resolver(identities),
+                per_share_classes_resolver=_per_share_classes_resolver(identities),
+                period_share_classes_resolver=period_share_classes,
+                per_share_rights_reason_resolver=_per_share_rights_reason_resolver(
+                    identities
+                ),
+            ),
+            price_provider=_build_price_provider(
+                shares_reader,
+                archive,
+                cash_events,
+                succession,
+                units,
+            ),
+            repository=analysis_repository,
+            shares_reader=shares_reader,
+            classification_resolver=_classification_resolver(identities),
+            ipo_date_resolver=_listed_since_resolver(identities),
+            classes_resolver=_classes_resolver(identities),
+            class_mapping_resolver=class_mappings,
+            cash_event_reader=cash_events,
+            per_share_resolver=_per_share_resolver(identities),
+            outcome_repository=analysis_repository,
+            preparation_concurrency=1 if refresh_prices else 4,
+        )
+        if refresh_prices:
+            histories = SqlPriceHistoryRepository(write_sessions or session_factory)
+            builder = BuildPriceHistoryUseCase(
+                SuccessionPriceProvider(
+                    B3PriceProvider(archive),
+                    succession,
+                    timeline=shares_reader.restatement_timeline,
+                ),
+                shares_reader,
+                histories,
+            )
+            await RefreshPricesUseCase(
+                builder,
+                histories,
+                analysis_repository,
+                _build_price_provider(
+                    shares_reader, archive, cash_events, succession, units
+                ),
+                use_case,
+                status_repository=refresh_status_repository,
+            ).execute(
+                tickers,
+                issuers=refresh_issuers,
+                forced=forced,
+                blocked=blocked,
+                source_issues=refresh_scope.price_issues if refresh_scope else (),
+                deferred=blocked_issues,
+                group_transaction=group_transaction,
+            )
+            return 0
+        run = await use_case.execute(tickers, unavailable=unavailable)
     finally:
         await mongo.close()
         await engine.dispose()
@@ -2299,15 +3053,44 @@ async def _run_analyze(
     )
     output = format_analysis(run.analyses) if verbose else format_analysis_run(run)
     print(f"{format_fca_snapshot(snapshot)}\n{output}")
-    return 1 if run.failed else 0
+    return int(bool(run.failed or unavailable))
+
+
+async def _price_rejection_dependents(
+    tickers: tuple[str, ...],
+    codes: frozenset[str],
+    unscoped: bool,
+    class_mappings: Callable[[str], tuple[ShareClassMapping, ...]],
+    succession: CodeSuccession,
+) -> frozenset[str]:
+    if unscoped:
+        return frozenset(tickers)
+    if not codes:
+        return frozenset()
+    affected = set()
+    for ticker in tickers:
+        symbols = {ticker}
+        for mapping in class_mappings(ticker):
+            if mapping.symbol:
+                symbols.add(mapping.symbol)
+            symbols.update(evidence.symbol for evidence in mapping.code_evidence)
+        if not codes.isdisjoint(symbols):
+            affected.add(ticker)
+            continue
+        for symbol in sorted(symbols):
+            if not codes.isdisjoint(await succession.candidates(symbol, 2010)):
+                affected.add(ticker)
+                break
+    return frozenset(affected)
 
 
 async def _universe_tickers(
     settings: Settings,
-    http: httpx.AsyncClient,
+    inputs: MongoSourceInputs,
+    listings: SourceCollection,
     fca_provenance: list[FcaSnapshotProvenance] | None = None,
-    artifact_store: SourceArtifactStore | None = None,
     placeholder_reports: list[FcaPlaceholderReport] | None = None,
+    archive: QuoteArchive | None = None,
 ) -> tuple[tuple[str, ...], dict[str, CompanyIdentity]]:
     """Every traded code, with the identity each resolver needs (#109).
 
@@ -2320,13 +3103,8 @@ async def _universe_tickers(
     company's ON share would leave the other codes unanswerable — including to
     someone typing one into the search box.
     """
-    registry = CvmCompanyRegistry(
-        http,
-        year=settings.cvm_fca_year,
-        cache_dir=settings.cvm_cache_dir,
-        artifact_store=artifact_store,
-    )
-    _configure_placeholder_recovery(registry, settings, http)
+    registry = MongoCompanyRegistry(inputs, year=settings.cvm_fca_year)
+    _configure_placeholder_recovery(registry, inputs, listings, archive=archive)
     tickers = tuple(sorted(t for c in await registry.companies() for t in c.tickers))
     identities = await registry.resolve_all(tickers)
     await _remember_placeholder_report(registry, placeholder_reports)
@@ -2388,27 +3166,29 @@ async def _run_doctor(
     fca_provenance: list[FcaSnapshotProvenance] = []
     placeholder_reports: list[FcaPlaceholderReport] = []
     try:
-        async with httpx.AsyncClient(timeout=30.0) as http:
-            artifact_store = LocalSourceArtifactStore(
-                http, settings.source_artifact_dir
+        inputs = MongoSourceInputs(
+            mongo[settings.mongo_db]["source_input_archives"],
+            mongo[settings.mongo_db]["source_input_rows"],
+        )
+        await inputs.pin()
+        listings = mongo[settings.mongo_db]["raw_ingestions"]
+        if whole_exchange or not tickers:
+            tickers, identities = await _universe_tickers(
+                settings,
+                inputs,
+                listings,
+                fca_provenance=fca_provenance,
+                placeholder_reports=placeholder_reports,
             )
-            if whole_exchange or not tickers:
-                tickers, identities = await _universe_tickers(
-                    settings,
-                    http,
-                    fca_provenance=fca_provenance,
-                    artifact_store=artifact_store,
-                    placeholder_reports=placeholder_reports,
-                )
-            else:
-                identities = await _registry_identities(
-                    settings,
-                    http,
-                    tickers,
-                    artifact_store=artifact_store,
-                    fca_provenance=fca_provenance,
-                    placeholder_reports=placeholder_reports,
-                )
+        else:
+            identities = await _registry_identities(
+                settings,
+                inputs,
+                listings,
+                tickers,
+                fca_provenance=fca_provenance,
+                placeholder_reports=placeholder_reports,
+            )
         resolver = _sector_resolver(identities)
         use_case = DoctorUseCase(
             SqlAlchemyAnalysisRepository(session_factory), sector_resolver=resolver
@@ -2514,8 +3294,15 @@ async def _run_relink() -> int:
     repository = BeanieRawIngestionRepository()
     try:
         pending = await repository.unlinked_tickers()
-        async with httpx.AsyncClient(timeout=30.0) as http:
-            identities = await _registry_identities(settings, http, pending)
+        identities = await _registry_identities(
+            settings,
+            MongoSourceInputs(
+                client[settings.mongo_db]["source_input_archives"],
+                client[settings.mongo_db]["source_input_rows"],
+            ),
+            client[settings.mongo_db]["raw_ingestions"],
+            pending,
+        )
         report = await RelinkMirrorUseCase(
             repository, registrant_resolver=_registrant_resolver(identities)
         ).execute()

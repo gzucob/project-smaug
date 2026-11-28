@@ -47,6 +47,20 @@ identidade dos arquivos e evita duplicar documentos já espelhados.
 
 ## Trabalhar no código
 
+A branch padrão de desenvolvimento é `develop`. Crie branches de trabalho a
+partir dela e abra as PRs com destino a `develop`; cada fase do plano de
+implementação corresponde a um commit e uma PR, integrada com squash.
+
+Para publicar, abra uma PR de `develop` para `main` e integre com **merge
+commit**, preservando as duas branches. Após o sucesso do CI do push na
+`main`, a release é publicada automaticamente. Antes do próximo ciclo,
+sincronize `develop` com a `main` publicada, preservando o histórico compartilhado.
+As duas branches executam CI; somente a `main` publica versões estáveis.
+
+O [plano de instalação com bases preparadas](prepared-database-installation-plan.md)
+registra as fases futuras. Sua documentação não significa que as fases de
+ingestão, análise, empacotamento ou atualização já estejam implementadas.
+
 Pré-requisitos: Git, Python 3.13, uv e Docker com Compose v2. Para o frontend
 ou o site de downloads, use Node.js 24 e npm. Leia o [AGENTS.md](../AGENTS.md)
 e as regras do diretório alterado.
@@ -121,7 +135,24 @@ O teste de retenção PostgreSQL requer `SMAUG_TEST_POSTGRES_URI` apontando para
 um PostgreSQL de teste e cria um schema isolado. A verificação dos índices de
 ingestão usa `SMAUG_TEST_MONGO_URI` e cria um banco MongoDB isolado.
 Para alterações no frontend,
-execute também `npm run typecheck` e `npm run build` dentro de `frontend`.
+execute também `npm test`, `npm run typecheck` e `npm run build` dentro de
+`frontend`.
+
+O gate de pre-commit usa Docker, Go, Node.js 24 com npm e uv. Após executar
+`npm ci` em `frontend`, `website` e `scripts/quality`, use o Chromium do
+Playwright para os testes de interação. Instale o navegador com
+`npx playwright install chromium` em `frontend`. No Windows, o gate também
+pode usar o Microsoft Edge já instalado. Rode com as alterações em stage:
+
+```bash
+uv run --frozen python scripts/quality/pre_commit.py
+```
+
+Todos os testes precisam passar. Cada arquivo com comportamento executável
+precisa de testes unitários para os resultados principais. Use o relatório de
+cobertura por arquivo para localizar lacunas. O gate sobe e limpa bancos
+descartáveis. Com o gate verde, instale o hook versionado com
+`git config --local core.hooksPath .githooks`.
 
 ## Desenvolver os instaladores
 
@@ -133,7 +164,7 @@ cd installer
 go test ./...
 go vet ./...
 cd ..
-GITHUB_SHA=$(git rev-parse HEAD) bash scripts/installer/ci-smoke.sh
+GITHUB_SHA=$(git rev-parse HEAD) bash scripts/installer/ci-regression.sh
 ```
 
 O teste Docker cria bancos descartáveis, oferece arquivos sintéticos no formato
@@ -141,13 +172,16 @@ CVM/B3 aos leitores reais e verifica ingestão, cálculo, API, frontend, MCP,
 upgrade, troca de versão, backup e restauração. Ele não depende de um dump,
 do banco do desenvolvedor ou da disponibilidade das fontes externas.
 
+Use smoke apenas para validação local e pontual durante o desenvolvimento,
+sem guardar relatórios ou outros artefatos da execução.
+
 O workflow de release publica as versões `backend` e `full` para amd64/arm64:
 
 - Windows: executáveis `.exe` com interface gráfica e sem janela de terminal.
 - macOS: aplicativos `.app` distribuídos em `.dmg`.
 - Ubuntu/Debian: pacotes `.deb` com entrada no menu de aplicativos.
 
-Os executáveis brutos Linux/macOS permanecem disponíveis para automação.
+Os executáveis Linux também ficam disponíveis para automação.
 Para execução manual no Linux, marque o arquivo como executável e selecione
 explicitamente o comando desejado:
 
@@ -179,6 +213,15 @@ e checksums, e executa os launchers nativos macOS e Windows com `--help`.
 No Windows, verifica ainda abertura, arquivos da interface, sessão única e
 encerramento do gerenciador nas duas versões, com um navegador de teste.
 Os `.dmg` ficam disponíveis nos artefatos do CI para inspeção.
+
+Para preparar um release, gere e certifique o snapshot com
+`scripts/distribution_snapshot.py`. Compacte `manifest.json`,
+`mongo.archive.xz` e `postgres.dump` na raiz de um ZIP e disponibilize o arquivo
+por HTTPS. Execute **Stage a certified installer snapshot** em `develop` ou
+`main` com a URL e o SHA-256 do ZIP. Defina a variável do repositório
+`SMAUG_PREPARED_SNAPSHOT_RUN_ID` com o ID da execução bem-sucedida. O artefato
+de transferência fica disponível por 30 dias. A montagem dos pacotes valida
+o conteúdo e a compatibilidade do snapshot com o código do release.
 O empacotamento `.dmg` usa `hdiutil` no runner macOS; os pacotes
 `.deb` usam `dpkg-deb`, necessário no host de empacotamento. A preparação
 roda na conta do usuário, depois da instalação do pacote.
@@ -220,14 +263,39 @@ atualiza `website/public/release.json`; ele exige todos os instaladores e checks
 ### Publicar no GitHub Pages
 
 1. No repositório, selecione **Settings → Pages → Source → GitHub Actions**.
-2. Após o merge na `main`, aguarde os workflows **CI** e **Release installers**.
-   A release precisa conter os instaladores `.exe`, `.dmg` e `.deb` das duas
-   versões e arquiteturas, com seus checksums.
-3. O workflow **Publish website** gera os links, compila o site e publica em
-   <https://gzucob.github.io/project-smaug/>. Ele também pode ser iniciado
-   manualmente pela aba **Actions**.
+2. Exija `Regressions` em `develop` e `Main promotion` em `main`. Configure
+   `main` para exigir que o PR esteja atualizado com a base. No ambiente
+   `main-no-release`, exija `gzucob` como único revisor, permita que ele aprove
+   suas próprias execuções e desabilite o bypass administrativo.
+3. Abra o PR de `develop` para `main`. Em uma promoção sem publicação, aplique
+   a label `no-release` e inclua exatamente uma linha `No-release reason: ...`
+   no corpo. Aguarde as regressões selecionadas e a aprovação de `gzucob` na
+   execução atual. Use esse caminho na primeira promoção do fluxo novo.
+4. Aguarde `Main promotion` no PR e faça merge com um merge commit. No fluxo
+   com publicação, `Main promotion` também exige as regressões completas e a
+   validação dos instaladores com o snapshot certificado indicado por
+   `SMAUG_PREPARED_SNAPSHOT_RUN_ID`.
+5. Acompanhe **Publish validated release** no commit de merge. Em `no-release`,
+   confira que a identificação do candidato passou e que os jobs de ativação e
+   Pages ficaram como `skipped`. Em uma publicação, confira a verificação da
+   release e do Pages ou, caso ela falhe, o resultado do rollback.
 
-O workflow roda em alterações do site na `main` e após o sucesso de
-**Release installers**. Releases incompletas bloqueiam a publicação do site.
-Os links de download apontam para arquivos da release verificada; nenhuma
-consulta à API do GitHub é necessária no navegador do visitante.
+Antes e depois de uma promoção sem publicação, compare a release apontada
+como `latest`, o deploy bem-sucedido do ambiente `github-pages` e a versão
+do manifesto público. Os três valores devem permanecer iguais. Em uma
+publicação, a tag da release e a versão do manifesto devem corresponder ao
+candidato registrado pelo PR.
+
+```bash
+gh api repos/gzucob/project-smaug/releases/latest --jq .tag_name
+gh api 'repos/gzucob/project-smaug/deployments?environment=github-pages&per_page=30' \
+  --jq '.[] | [.id, .sha] | @tsv' |
+  while read -r id sha; do
+    status=$(gh api "repos/gzucob/project-smaug/deployments/$id/statuses" --jq '.[0].state')
+    if [ "$status" = success ]; then
+      printf '%s %s\n' "$id" "$sha"
+      break
+    fi
+  done
+curl -fsSL https://gzucob.github.io/project-smaug/release.json | jq -r .version
+```

@@ -13,11 +13,110 @@ document from a source that names no filer has no registrant to record.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from beanie import Document
 from pydantic import Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
+
+
+class SourceFileSessionDocument(Document):
+    """Operational ownership and durable completion of installation source files."""
+
+    scope: str
+    operation: str
+    state: Literal["active", "failed", "consumers_complete", "cleaned"]
+    attempts: int = 0
+    artifact_ids: list[str] = Field(default_factory=list)
+    ingestion_run_ids: list[str] = Field(default_factory=list)
+    started_at: datetime
+    completed_at: datetime | None = None
+    cleaned_at: datetime | None = None
+    error: str | None = None
+
+    class Settings:
+        name = "source_file_sessions"
+        indexes = [IndexModel([("scope", 1)], unique=True)]
+
+
+class SourceAcquisitionDocument(Document):
+    """Source observations survive removal of every local financial file."""
+
+    observation_key: str
+    observed_at: datetime
+    kind: str
+    metadata: dict[str, Any]
+
+    class Settings:
+        name = "source_acquisitions"
+        indexes = [
+            IndexModel([("observation_key", 1)], unique=True),
+            IndexModel([("metadata.source_url", 1), ("observed_at", -1)]),
+        ]
+
+
+class SourceInputArchiveDocument(Document):
+    """Only fully validated, fully persisted archive versions are admitted."""
+
+    artifact_id: str
+    parser_version: str
+    sha256: str
+    byte_size: int
+    source_url: str
+    dataset: str
+    year: int
+    observed_at: datetime
+    member_counts: dict[str, int]
+    validation: str
+    acquisition: str
+    downloaded_at: datetime | None = None
+    etag: str | None = None
+    last_modified: str | None = None
+    price_basis: str | None = None
+    rejected_rows: int = 0
+    rejected_price_codes: list[str] = Field(default_factory=list)
+    unscoped_price_rejection: bool = False
+
+    class Settings:
+        name = "source_input_archives"
+        indexes = [
+            IndexModel([("artifact_id", 1), ("parser_version", 1)], unique=True),
+            IndexModel([("dataset", 1), ("year", 1), ("observed_at", -1)]),
+        ]
+
+
+class SourceInputRowDocument(Document):
+    """Lossless source fields, indexed without choosing a financial basis."""
+
+    artifact_id: str
+    parser_version: str
+    member: str
+    ordinal: int
+    dataset: str
+    year: int
+    fields: dict[str, str]
+    columns: list[str]
+    cells: list[str]
+    column_count_mismatch: bool
+    code: str
+    session: str | None = None
+    cnpj: str | None = None
+
+    class Settings:
+        name = "source_input_rows"
+        indexes = [
+            IndexModel(
+                [
+                    ("artifact_id", 1),
+                    ("parser_version", 1),
+                    ("member", 1),
+                    ("ordinal", 1),
+                ],
+                unique=True,
+            ),
+            IndexModel([("dataset", 1), ("code", 1), ("year", 1), ("session", 1)]),
+            IndexModel([("dataset", 1), ("cnpj", 1), ("year", 1)]),
+        ]
 
 
 class RawIngestionDocument(Document):
