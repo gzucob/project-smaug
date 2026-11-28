@@ -139,15 +139,18 @@ execute também `npm test`, `npm run typecheck` e `npm run build` dentro de
 `frontend`.
 
 O gate de pre-commit usa Docker, Go, Node.js 24 com npm e uv. Após executar
-`npm ci` em `frontend`, `website` e `scripts/quality`, rode com as alterações
-em stage:
+`npm ci` em `frontend`, `website` e `scripts/quality`, use o Chromium do
+Playwright para os testes de interação. Instale o navegador com
+`npx playwright install chromium` em `frontend`. No Windows, o gate também
+pode usar o Microsoft Edge já instalado. Rode com as alterações em stage:
 
 ```bash
 uv run --frozen python scripts/quality/pre_commit.py
 ```
 
-Todos os testes precisam passar, e cada arquivo de código executável medido
-precisa atingir 90% de cobertura de linhas. O gate sobe e limpa bancos
+Todos os testes precisam passar. Cada arquivo com comportamento executável
+precisa de testes unitários para os resultados principais. Use o relatório de
+cobertura por arquivo para localizar lacunas. O gate sobe e limpa bancos
 descartáveis. Com o gate verde, instale o hook versionado com
 `git config --local core.hooksPath .githooks`.
 

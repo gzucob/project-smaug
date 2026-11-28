@@ -1,11 +1,16 @@
 """Daily price history preserves capital-event dates, gaps and read boundaries."""
 
+import os
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal
+from uuid import uuid4
 
 import httpx
 import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 from smaug.analysis.application.price_history import (
     BuildPriceHistoryUseCase,
@@ -13,7 +18,12 @@ from smaug.analysis.application.price_history import (
 )
 from smaug.analysis.domain.capital import RestatementStep
 from smaug.analysis.domain.price_history import PriceHistory, TradedClose
-from smaug.analysis.infrastructure.sql_price_history import _to_entity, _to_row
+from smaug.analysis.infrastructure.sql_price_history import (
+    SqlPriceHistoryRepository,
+    _to_entity,
+    _to_row,
+)
+from smaug.analysis.infrastructure.sqlalchemy_models import PriceHistoryRow
 from smaug.entrypoints import api
 
 
@@ -70,6 +80,41 @@ async def test_rebuild_appends_instead_of_overwriting_history() -> None:
     latest = await builder.execute("NEW3", 2023, 2025)
     assert len(repository.snapshots) == 2
     assert await repository.latest("NEW3") == latest
+
+
+@pytest.mark.skipif(
+    not os.environ.get("SMAUG_TEST_POSTGRES_URI"),
+    reason="Set SMAUG_TEST_POSTGRES_URI to test persistence in a disposable schema",
+)
+async def test_postgres_keeps_price_snapshots_and_returns_latest_by_ticker() -> None:
+    schema = f"price_history_{uuid4().hex}"
+    engine = create_async_engine(os.environ["SMAUG_TEST_POSTGRES_URI"])
+    scoped = engine.execution_options(schema_translate_map={None: schema})
+    sessions = async_sessionmaker(scoped)
+    try:
+        async with scoped.begin() as connection:
+            await connection.execute(CreateSchema(schema))
+            await connection.run_sync(PriceHistoryRow.__table__.create)
+
+        repository = SqlPriceHistoryRepository(sessions)
+        builder = BuildPriceHistoryUseCase(HistorySource(), Shares(), repository)
+        await builder.execute("NEW3", 2024, 2024)
+        latest = await builder.execute("NEW3", 2023, 2025)
+        await builder.execute("OTHER3", 2024, 2024)
+
+        assert await repository.latest("NEW3") == latest
+        assert await repository.latest("MISSING3") is None
+        async with sessions() as session:
+            count = await session.scalar(
+                select(func.count())
+                .select_from(PriceHistoryRow)
+                .where(PriceHistoryRow.ticker == "NEW3")
+            )
+        assert count == 2
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+        await engine.dispose()
 
 
 async def test_invalid_window_does_not_save_a_snapshot() -> None:

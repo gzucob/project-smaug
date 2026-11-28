@@ -334,6 +334,83 @@ func TestMCPConfigCanBeGeneratedWithDockerStopped(t *testing.T) {
 	}
 }
 
+func TestMCPClientConfigurationChecksArgumentsAndCreatesExplicitClaudeFile(t *testing.T) {
+	manager := &Manager{Root: t.TempDir()}
+	previousFind := findProgram
+	t.Cleanup(func() { findProgram = previousFind })
+	findProgram = func(string) (string, error) { return "", os.ErrNotExist }
+	if err := manager.configureMCP("config", []string{"--client", "codex"}); err == nil || !strings.Contains(err.Error(), "install Docker") {
+		t.Fatalf("missing Docker was not reported: %v", err)
+	}
+	findProgram = func(string) (string, error) { return os.Args[0], nil }
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--bad"}, "flag provided but not defined"},
+		{[]string{"--client", "unknown"}, "usage:"},
+		{[]string{"--client", "codex", "--name", "invalid.path"}, "usage:"},
+		{[]string{"--client", "codex", "--config", "unused.json"}, "only for Claude"},
+		{[]string{"--client", "both"}, "select one client"},
+	} {
+		if err := manager.configureMCP("config", tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("config %v: got %v, want %q", tc.args, err, tc.want)
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if err := manager.configureMCP("register", []string{"--client", "claude"}); err == nil || !strings.Contains(err.Error(), "no standard Linux config path") {
+			t.Fatalf("Claude registration should require an explicit path on Linux: %v", err)
+		}
+	}
+	want, err := manager.mcpLaunch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed, err := captureMCP(t, func() error {
+		return manager.configureMCP("config", []string{"--client", "claude", "--name", "smaug-test"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generated struct {
+		MCPServers map[string]json.RawMessage `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(printed), &generated); err != nil || !sameLaunch(generated.MCPServers["smaug-test"], want) {
+		t.Fatalf("invalid generated config: %s (%v)", printed, err)
+	}
+	path := filepath.Join(t.TempDir(), "nested", "claude.json")
+	if err := manager.configureMCP("register", []string{"--client", "claude", "--config", path}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &generated); err != nil || !sameLaunch(generated.MCPServers["smaug"], want) {
+		t.Fatalf("invalid written config: %s (%v)", data, err)
+	}
+}
+
+func TestCodexConfigReadFailuresStopBeforeRegistration(t *testing.T) {
+	previousFind, previousCommand := findProgram, clientCommand
+	t.Cleanup(func() { findProgram, clientCommand = previousFind, previousCommand })
+	findProgram = func(string) (string, error) { return "", os.ErrNotExist }
+	if err := registerCodex("smaug", MCPLaunch{}, false); err == nil || !strings.Contains(err.Error(), "Codex CLI not found") {
+		t.Fatalf("missing client not diagnosed: %v", err)
+	}
+	findProgram = func(string) (string, error) { return os.Args[0], nil }
+	clientCommand = func(string, ...string) (*exec.Cmd, error) { return nil, os.ErrPermission }
+	if err := registerCodex("smaug", MCPLaunch{}, false); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("failed command construction not propagated: %v", err)
+	}
+	clientCommand = func(string, ...string) (*exec.Cmd, error) {
+		return exec.Command(filepath.Join(t.TempDir(), "missing-command")), nil
+	}
+	if err := registerCodex("smaug", MCPLaunch{}, false); err == nil || !strings.Contains(err.Error(), "no changes made") {
+		t.Fatalf("unreadable config not diagnosed: %v", err)
+	}
+}
+
 type mcpReleaseTransport func(*http.Request) (*http.Response, error)
 
 func (f mcpReleaseTransport) RoundTrip(request *http.Request) (*http.Response, error) {

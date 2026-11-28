@@ -208,14 +208,18 @@ func readSnapshotMetadata(data []byte, release Manifest) (snapshotMetadata, erro
 // Stage only the small runtime for an upgrade. The databases belong exclusively
 // to a fresh installation, even when the same native package is run again.
 func (m *Manager) stageNative(includeSnapshot bool) (Manifest, error) {
-	var release Manifest
 	path, err := os.Executable()
 	if err != nil {
-		return release, err
+		return Manifest{}, err
 	}
 	if runtime.GOOS == "darwin" {
 		path = filepath.Join(filepath.Dir(path), "..", "Resources", "prepared.zip")
 	}
+	return m.stageNativePayload(path, releaseVersion, includeSnapshot)
+}
+
+func (m *Manager) stageNativePayload(path, version string, includeSnapshot bool) (Manifest, error) {
+	var release Manifest
 	file, reader, err := openEmbedded(path)
 	if err != nil {
 		return release, err
@@ -235,7 +239,7 @@ func (m *Manager) stageNative(includeSnapshot bool) (Manifest, error) {
 	if err := validateManifest(release); err != nil {
 		return release, err
 	}
-	if release.Version != releaseVersion || release.Snapshot == nil {
+	if release.Version != version || release.Snapshot == nil {
 		return release, errors.New("embedded package does not match this installer")
 	}
 	temp := m.file(".native-staging")

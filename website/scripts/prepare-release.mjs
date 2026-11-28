@@ -29,11 +29,11 @@ export function createManifest(release, { draft = false } = {}) {
   return { version: release.tag_name, assets };
 }
 
-async function main() {
+export async function prepareRelease({ env = process.env, output = new URL('../public/release.json', import.meta.url) } = {}) {
   const headers = { Accept: 'application/vnd.github+json' };
-  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  const tag = process.env.SMAUG_RELEASE_TAG;
-  const draftID = process.env.SMAUG_RELEASE_DRAFT_ID;
+  if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+  const tag = env.SMAUG_RELEASE_TAG;
+  const draftID = env.SMAUG_RELEASE_DRAFT_ID;
   if ((tag && !/^\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}$/.test(tag)) ||
       (draftID && (!tag || !/^[1-9][0-9]*$/.test(draftID)))) {
     throw new Error('An exact installer version is required for staging');
@@ -46,10 +46,10 @@ async function main() {
   const release = await response.json();
   if (tag && release.tag_name !== tag) throw new Error('Unexpected installer version');
   const manifest = createManifest(release, { draft: Boolean(draftID) });
-  await writeFile(new URL('../public/release.json', import.meta.url), JSON.stringify(manifest, null, 2) + '\n');
+  await writeFile(output, JSON.stringify(manifest, null, 2) + '\n');
   console.log(`Prepared ${Object.keys(manifest.assets).length} installers for ${manifest.version}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fileURLToPath(pathToFileURL(process.argv[1]))) {
-  main().catch((error) => { console.error(error.message); process.exitCode = 1; });
+  prepareRelease().catch((error) => { console.error(error.message); process.exitCode = 1; });
 }

@@ -104,6 +104,102 @@ func TestEmbeddedArchiveReadsOnlyVerifiedEntries(t *testing.T) {
 	}
 }
 
+func TestNativePayloadSeparatesPreparedDatabasesFromRuntimeUpgrades(t *testing.T) {
+	source, _ := managerFixture(t)
+	snapshotFixture(t, source, source.State)
+	release, err := source.manifest(source.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	read := func(name string, path string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = data
+	}
+	for name := range release.Files {
+		read(name, source.file("releases", source.State.Version, name))
+	}
+	read("manifest.json", source.file("releases", source.State.Version, "manifest.json"))
+	for _, name := range []string{snapshotManifest, mongoPayload, postgresPayload} {
+		read(name, source.file("snapshot-import", name))
+	}
+	writeNative := func(t *testing.T, omit string, corrupt string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "prepared.zip")
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		archive := zip.NewWriter(file)
+		for name, data := range files {
+			if name == omit {
+				continue
+			}
+			entry, err := archive.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == corrupt {
+				data = []byte(strings.Repeat("x", len(data)))
+			}
+			if _, err := entry.Write(data); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := archive.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(file, embeddedFooter); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	for _, fresh := range []bool{false, true} {
+		instance := &Manager{Root: t.TempDir()}
+		payload := writeNative(t, "", "")
+		staged, err := instance.stageNativePayload(payload, release.Version, fresh)
+		if err != nil || staged.Version != release.Version {
+			t.Fatalf("stage %v: version %q, error %v", fresh, staged.Version, err)
+		}
+		if exists(instance.file(".native-staging")) {
+			t.Fatal("temporary staging directory survived")
+		}
+		if exists(instance.file("snapshot-import")) != fresh {
+			t.Fatal("prepared databases belong to fresh installs")
+		}
+		if fresh {
+			if _, err := instance.verifiedStagedSnapshot(staged); err != nil {
+				t.Fatalf("staged dumps failed verification: %v", err)
+			}
+		}
+	}
+
+	for _, tc := range []struct{ name, omit, corrupt, version, message string }{
+		{"missing manifest", "manifest.json", "", release.Version, "missing or oversized installer manifest"},
+		{"invalid JSON", "", "manifest.json", release.Version, "invalid character"},
+		{"wrong version", "", "", "wrong", "does not match this installer"},
+		{"missing runtime", "compose.yaml", "", release.Version, "missing or oversized runtime file"},
+		{"corrupt dump", "", postgresPayload, release.Version, "embedded checksum mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			instance := &Manager{Root: t.TempDir()}
+			_, err := instance.stageNativePayload(writeNative(t, tc.omit, tc.corrupt), tc.version, true)
+			if err == nil || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("got %v, want %q", err, tc.message)
+			}
+			if exists(instance.file("snapshot-import")) || exists(instance.file(".native-staging")) {
+				t.Fatal("failed staging left a prepared snapshot or temporary files")
+			}
+		})
+	}
+}
+
 func TestSnapshotCorruptionAndWrongSchemaFailBeforeDocker(t *testing.T) {
 	log := mockDocker(t)
 	m, _ := managerFixture(t)

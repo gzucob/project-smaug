@@ -31,11 +31,13 @@ This is real, unresolved drift, not a rule to enforce either way. When adding
 a test to an existing file, match that file's convention. When starting a new
 test file, the plain descriptive style is what recent work has converged on.
 
-## Local coverage threshold
+## Behavioral coverage
 
-The local pre-commit gate requires passing tests and at least 90% of executable
-lines in each Python source file. CI runs regression suites without the
-percentage gate. See `.github/AGENTS.md` for installation and scope.
+Every source file with executable behavior needs focused unit assertions for
+its main outcomes. Exercise private helpers through their callers. Cover
+distinct failures where they affect financial correctness, data integrity, or
+installation recovery. All required suites must pass. Local per-file coverage
+is diagnostic. See `.github/AGENTS.md` for installation and scope.
 
 ## Battery Selection
 

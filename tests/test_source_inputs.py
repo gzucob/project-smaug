@@ -29,7 +29,7 @@ from smaug.ingestion.infrastructure.source_inputs import (
     LocalSourceInputReader,
     MongoSourceInputRepository,
 )
-from smaug.shared.source_inputs import MongoSourceInputs
+from smaug.shared.source_inputs import SYNC_RUN_PREFIX, MongoSourceInputs
 
 
 class MemoryInputs:
@@ -77,6 +77,75 @@ def tape_archive(tmp_path: Path) -> Path:
             "COTAHIST_A2015.TXT": "\n".join(lines) + "\n",
         },
     )
+
+
+@pytest.mark.skipif(
+    not os.environ.get("SMAUG_TEST_MONGO_URI"),
+    reason="Set SMAUG_TEST_MONGO_URI to test incremental FCA and filing checkpoints",
+)
+async def test_refresh_scope_reconciles_amended_fca_and_new_published_filings(
+    tmp_path: Path,
+) -> None:
+    name = f"incremental_test_{uuid4().hex}"
+    async with AsyncMongoClient(os.environ["SMAUG_TEST_MONGO_URI"]) as client:
+        database = client[name]
+        await init_beanie(
+            database=database,
+            document_models=[SourceInputArchiveDocument, SourceInputRowDocument],
+        )
+        mirror = MirrorSourceInputs(MongoSourceInputRepository())
+        inputs = MongoRefreshInputs(database)
+        path = tmp_path / "fca_cia_aberta_2026.zip"
+
+        def fca(renamed_ticker: str, *, reverse: bool) -> LocalSourceInputReader:
+            companies = [
+                "000123;33.000.167/0001-01;Companhia A",
+                "000456;55.000.111/0001-01;Companhia B",
+            ]
+            securities = [
+                f"33.000.167/0001-01;{renamed_ticker}",
+                "55.000.111/0001-01;OTRO3",
+            ]
+            if reverse:
+                companies.reverse()
+                securities.reverse()
+            general_header = "Codigo_CVM;CNPJ_Companhia;Nome_Empresarial\n"
+            security_header = "CNPJ_Companhia;Codigo_Negociacao\n"
+            make_archive(
+                path,
+                {
+                    "fca_cia_aberta_geral_2026.csv": general_header
+                    + "\n".join(companies),
+                    "fca_cia_aberta_valor_mobiliario_2026.csv": security_header
+                    + "\n".join(securities),
+                },
+            )
+            return LocalSourceInputReader(path)
+
+        try:
+            await mirror.execute(fca("OLDX3", reverse=False))
+            await database.raw_ingestions.insert_one(
+                {"run_id": SYNC_RUN_PREFIX + "first", "cvm_code": "111"}
+            )
+            before = await inputs.checkpoint()
+            await mirror.execute(fca("NEWX3", reverse=True))
+            await database.raw_ingestions.insert_many(
+                [
+                    {"run_id": "manual-import", "cvm_code": "999"},
+                    {"run_id": SYNC_RUN_PREFIX + "next", "cvm_code": "222"},
+                ]
+            )
+            current = await inputs.checkpoint()
+            await database.raw_ingestions.insert_one(
+                {"run_id": SYNC_RUN_PREFIX + "future", "cvm_code": "333"}
+            )
+
+            scope = await inputs.changes(before, current)
+            assert scope.issuers == frozenset({"123", "222"})
+            assert not scope.compare_prices
+            assert not (await inputs.changes(current, current)).issuers
+        finally:
+            await client.drop_database(name)
 
 
 async def test_raw_tape_preserves_all_price_and_succession_evidence(

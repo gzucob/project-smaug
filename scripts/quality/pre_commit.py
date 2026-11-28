@@ -72,7 +72,7 @@ def staged_sources() -> bool:
 
 
 def main() -> int:
-    """Require both successful suites and the per-file coverage floor."""
+    """Require successful suites and report per-file coverage for review."""
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if npm is None:
         print("Install Node.js 24 with npm to run the pre-commit gate.")

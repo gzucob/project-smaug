@@ -1,6 +1,9 @@
 import { strict as assert } from 'node:assert';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { createManifest } from './prepare-release.mjs';
+import { createManifest, prepareRelease } from './prepare-release.mjs';
 import { githubURL, installerName } from '../src/downloads.ts';
 
 function publishedRelease() {
@@ -51,4 +54,28 @@ test('old releases, missing checksums and wrong download origins cannot be deplo
     mutate(release);
     assert.throws(() => createManifest(release));
   }
+});
+
+test('staging fetches the approved draft and writes its assets to the download manifest', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'smaug-release-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, 'release.json');
+  const release = { ...publishedRelease(), draft: true, published_at: null };
+  const env = { SMAUG_RELEASE_TAG: release.tag_name, SMAUG_RELEASE_DRAFT_ID: '42', GITHUB_TOKEN: 'test-token' };
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    assert.match(url, /\/releases\/42$/);
+    assert.equal(headers.Authorization, 'Bearer test-token');
+    return Response.json(release);
+  });
+
+  await prepareRelease({ env, output });
+  const manifest = createManifest(release, { draft: true });
+  assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), manifest);
+
+  await assert.rejects(prepareRelease({ env: { ...env, SMAUG_RELEASE_DRAFT_ID: 'latest' }, output }), /exact installer version/);
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 404 }));
+  await assert.rejects(prepareRelease({ env, output }), /HTTP 404/);
+  fetch.mock.mockImplementation(async () => Response.json({ ...release, tag_name: '2026.10.18-bbbbbbbbbbbb' }));
+  await assert.rejects(prepareRelease({ env, output }), /Unexpected installer version/);
+  assert.deepEqual(JSON.parse(await readFile(output, 'utf8')), manifest);
 });

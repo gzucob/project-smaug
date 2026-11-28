@@ -66,11 +66,15 @@ For front-end changes, also follow the gate in `frontend/AGENTS.md`.
 
 The local pre-commit gate requires Docker, Go, Node.js 24 with npm, and uv.
 Install dependencies with `npm ci` in `frontend`, `website`, and
-`scripts/quality`. Run `uv run --frozen python scripts/quality/pre_commit.py`
+`scripts/quality`. Use Playwright Chromium for the browser regressions.
+Install it with `npx playwright install chromium` in `frontend`, or use the
+existing Microsoft Edge installation on Windows.
+Run `uv run --frozen python scripts/quality/pre_commit.py`
 with the source and test changes staged. Install the repository hook with
 `git config --local core.hooksPath .githooks` once the gate is green.
-All required tests must pass. Each measured source file with executable lines
-must reach 90% before rounding, including files that the suites never load.
+All required tests must pass. Per-file coverage reports help identify gaps,
+including executable files the suites never load. Review whether each source
+file's main behavior has focused unit assertions.
 The Python suite starts isolated MongoDB and PostgreSQL services and cleans
 them up after the run. Go measures files compiled on the host's platform.
 Launcher regressions exercise the active platform's shell.

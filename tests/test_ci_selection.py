@@ -1,8 +1,12 @@
 """CI selection preserves module boundaries and the release battery."""
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
+from scripts.quality import ci_selection
 from scripts.quality.ci_selection import JOBS, select, verify
 
 PACKAGE_JOBS = {"installer", "desktop-packages", "manager-source"}
@@ -110,3 +114,54 @@ def test_aggregate_rejects_a_failed_classifier() -> None:
     results["changes"] = "failure"
 
     assert verify([], results) == ["Change detection failed"]
+
+
+def test_classifier_cli_writes_outputs_from_git_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def diff(command: list[str]) -> bytes:
+        assert command == [
+            "git",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "base",
+            "head",
+            "--",
+        ]
+        return "docs/guia técnico.md\0frontend/src/components/TickerCard.tsx\0".encode()
+
+    output = tmp_path / "output"
+    monkeypatch.setattr(subprocess, "check_output", diff)
+    monkeypatch.setattr(sys, "argv", ["ci_selection.py", "select"])
+    monkeypatch.setenv("FULL", "false")
+    monkeypatch.setenv("BASE_SHA", "base")
+    monkeypatch.setenv("GITHUB_SHA", "head")
+    monkeypatch.setenv("BASE_REF", "develop")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+
+    assert ci_selection.main() == 0
+    fields = dict(line.split("=", 1) for line in output.read_text("utf-8").splitlines())
+    assert json.loads(fields["required"]) == ["frontend"]
+    assert fields["browser"] == "false"
+
+
+def test_aggregate_cli_fails_when_a_required_check_is_skipped(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    jobs = {job: {"result": "skipped"} for job in JOBS}
+    jobs["changes"] = {"result": "success"}
+    monkeypatch.setattr(sys, "argv", ["ci_selection.py", "verify"])
+    monkeypatch.setenv("NEEDS", json.dumps(jobs))
+    monkeypatch.setenv("REQUIRED", '["quality"]')
+
+    assert ci_selection.main() == 1
+    assert capsys.readouterr().err.strip() == "quality: expected success, got skipped"
+
+    jobs["quality"] = {"result": "success"}
+    monkeypatch.setenv("NEEDS", json.dumps(jobs))
+    assert ci_selection.main() == 0
+
+    monkeypatch.setattr(sys, "argv", ["ci_selection.py", "unknown"])
+    assert ci_selection.main() == 2

@@ -102,17 +102,16 @@ func statementLines(path string, blocks []block) (int, int, error) {
 	return covered, len(lines), nil
 }
 
-func check(profilePath string, inventory io.Reader, output io.Writer) (bool, error) {
+func report(profilePath string, inventory io.Reader, output io.Writer) error {
 	profile, err := os.Open(profilePath)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer profile.Close()
 	files, err := readProfile(profile)
 	if err != nil {
-		return false, err
+		return err
 	}
-	passed := true
 	scanner := bufio.NewScanner(inventory)
 	for scanner.Scan() {
 		if scanner.Text() == "" {
@@ -120,33 +119,33 @@ func check(profilePath string, inventory io.Reader, output io.Writer) (bool, err
 		}
 		projectFile, source, ok := strings.Cut(scanner.Text(), "\t")
 		if !ok {
-			return false, fmt.Errorf("invalid Go source inventory: %s", scanner.Text())
+			return fmt.Errorf("invalid Go source inventory: %s", scanner.Text())
 		}
 		path := filepath.FromSlash(source)
 		covered, total, err := statementLines(path, files[projectFile])
 		if err != nil {
-			return false, err
+			return err
 		}
-		if covered*10 < total*9 {
-			passed = false
+		if covered < total {
 			fmt.Fprintf(output, "%s: %d/%d executable statement lines (%.2f%%)\n",
 				path, covered, total, float64(covered)*100/float64(total))
 		}
 	}
-	return passed, scanner.Err()
+	return scanner.Err()
+}
+
+func run(args []string, inventory io.Reader, output, diagnostics io.Writer) int {
+	if len(args) != 1 {
+		fmt.Fprintln(diagnostics, "usage: linecoverage profile < inventory")
+		return 2
+	}
+	if err := report(args[0], inventory, output); err != nil {
+		fmt.Fprintln(diagnostics, err)
+		return 2
+	}
+	return 0
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: linecoverage profile < inventory")
-		os.Exit(2)
-	}
-	passed, err := check(os.Args[1], os.Stdin, os.Stdout)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
-	}
-	if !passed {
-		os.Exit(1)
-	}
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }

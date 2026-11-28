@@ -38,7 +38,10 @@ from smaug.analysis.domain.price_refresh import (
 )
 from smaug.analysis.infrastructure.b3_prices import CotahistArchive
 from smaug.analysis.infrastructure.sql_incremental import SqlRefreshCheckpoint
-from smaug.analysis.infrastructure.sql_price_refresh import SqlPriceRefreshRepository
+from smaug.analysis.infrastructure.sql_price_refresh import (
+    SqlPriceRefreshRepository,
+    price_refresh_lock,
+)
 from smaug.analysis.infrastructure.sqlalchemy_models import (
     PriceRefreshRow,
     RefreshCheckpointRow,
@@ -324,6 +327,43 @@ async def test_price_refresh_rolls_back_saved_results_before_retry(
         async with admin.begin() as connection:
             await connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
         await admin.dispose()
+
+
+@pytest.mark.skipif(
+    not os.environ.get("SMAUG_TEST_POSTGRES_URI"),
+    reason="Set SMAUG_TEST_POSTGRES_URI to test PostgreSQL advisory locks",
+)
+async def test_postgres_lock_distinguishes_active_and_interrupted_refresh() -> None:
+    schema = "price_refresh_lock_" + uuid4().hex
+    engine = create_async_engine(os.environ["SMAUG_TEST_POSTGRES_URI"])
+    scoped = engine.execution_options(schema_translate_map={None: schema})
+    status = SqlPriceRefreshRepository(async_sessionmaker(scoped))
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text(f"CREATE SCHEMA {schema}"))
+        async with scoped.begin() as connection:
+            await connection.run_sync(PriceRefreshRow.__table__.create)
+
+        assert await status.read() == PriceRefreshStatus()
+        active = PriceRefreshStatus(state="running", started_at=datetime.now(UTC))
+        async with price_refresh_lock(engine, wait=True) as owns_lock:
+            assert owns_lock
+            await status.save(active)
+            assert await status.read() == active
+            async with price_refresh_lock(engine) as competing_lock:
+                assert not competing_lock
+
+        assert await status.read() == replace(active, state="failed")
+        async with price_refresh_lock(engine) as recovered_lock:
+            assert recovered_lock
+    finally:
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+                )
+        finally:
+            await engine.dispose()
 
 
 async def test_recovery_saves_all_missed_sessions_then_skips_unchanged_data() -> None:
