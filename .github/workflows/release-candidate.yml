@@ -3,9 +3,6 @@ name: Build and verify release candidate
 on:
   workflow_call:
     inputs:
-      commit:
-        type: string
-        default: ''
       snapshot_run_id:
         type: string
         default: ''
@@ -16,10 +13,6 @@ on:
         type: boolean
         default: false
     outputs:
-      snapshot_manifest:
-        value: ${{ jobs.build.outputs.snapshot_manifest }}
-      data_revision:
-        value: ${{ jobs.build.outputs.data_revision }}
       backend:
         value: ${{ jobs.build.outputs.backend }}
       frontend:
@@ -65,9 +58,8 @@ jobs:
       frontend: ${{ steps.runtime.outputs.frontend }}
       version: ${{ steps.runtime.outputs.version }}
       data_revision: ${{ steps.snapshot.outputs.data_revision }}
-      snapshot_manifest: ${{ steps.snapshot.outputs.snapshot_manifest }}
     env:
-      RELEASE_COMMIT: ${{ inputs.commit || github.sha }}
+      RELEASE_COMMIT: ${{ github.sha }}
       SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id || vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -102,8 +94,6 @@ jobs:
           uv run --frozen python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared"
           revision=$(jq -er '.data_revision | select(test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/prepared/manifest.json")
           echo "data_revision=$revision" >> "$GITHUB_OUTPUT"
-          digest=$(sha256sum "$RUNNER_TEMP/prepared/manifest.json")
-          echo "snapshot_manifest=${digest%% *}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -184,13 +174,12 @@ jobs:
       actions: read
       contents: read
     env:
-      RELEASE_COMMIT: ${{ inputs.commit || github.sha }}
+      RELEASE_COMMIT: ${{ github.sha }}
       SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id || vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
       GH_TOKEN: ${{ github.token }}
       BACKEND_IMAGE: ${{ needs.build.outputs.backend }}
       FRONTEND_IMAGE: ${{ needs.build.outputs.frontend }}
       RELEASE_VERSION: ${{ needs.build.outputs.version }}
-      SNAPSHOT_MANIFEST: ${{ needs.build.outputs.snapshot_manifest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -201,9 +190,7 @@ jobs:
           path: dist/installers
       - name: Download the certified public snapshot
         shell: bash
-        run: |
-          gh run download "$SNAPSHOT_RUN_ID" --name prepared-database-snapshot --dir "$RUNNER_TEMP/prepared"
-          echo "$SNAPSHOT_MANIFEST  $RUNNER_TEMP/prepared/manifest.json" | sha256sum --strict --check
+        run: gh run download "$SNAPSHOT_RUN_ID" --name prepared-database-snapshot --dir "$RUNNER_TEMP/prepared"
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.13'

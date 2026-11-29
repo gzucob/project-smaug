@@ -5,9 +5,6 @@ on:
     branches: [develop]
   workflow_call:
     inputs:
-      commit:
-        type: string
-        default: ''
       full:
         type: boolean
         default: false
@@ -31,7 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.commit || github.sha }}
           fetch-depth: 0
       - name: Detect affected regressions
         id: detect
@@ -47,8 +43,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.2'
@@ -61,8 +55,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.13'
@@ -98,8 +90,6 @@ jobs:
       SMAUG_TEST_POSTGRES_URI: postgresql+asyncpg://smaug:smaug@127.0.0.1:5432/smaug
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       - name: Install uv
         uses: astral-sh/setup-uv@v5
         with:
@@ -126,8 +116,6 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -144,8 +132,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       # Windows Git rejects NTFS stream names even outside a sparse checkout.
       # Transfer only the portable manager sources from the same checked ref.
       - uses: actions/upload-artifact@v4
@@ -216,8 +202,6 @@ jobs:
       SMAUG_TEST_INSTALLED_BROWSER: ${{ needs.changes.outputs.browser == 'true' && matrix.runner == 'ubuntu-22.04' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.13'
@@ -241,9 +225,7 @@ jobs:
           echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           npm ci
           npx --no-install playwright install --with-deps --only-shell chromium
-      - env:
-          TEST_COMMIT: ${{ inputs.commit || github.sha }}
-        run: GITHUB_SHA="$TEST_COMMIT" bash scripts/installer/ci-regression.sh
+      - run: bash scripts/installer/ci-regression.sh
       - uses: actions/upload-artifact@v4
         if: matrix.runner == 'ubuntu-22.04' && needs.changes.outputs.desktop-packages == 'true'
         with:
@@ -254,7 +236,10 @@ jobs:
 
   desktop-packages:
     needs: [changes, installer, manager-source]
-    if: needs.changes.outputs.desktop-packages == 'true'
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.desktop-packages == 'true' &&
+      needs.installer.result == 'success' && needs.manager-source.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -307,8 +292,6 @@ jobs:
         working-directory: website
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -328,7 +311,5 @@ jobs:
       REQUIRED: ${{ needs.changes.outputs.required }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       - name: Require successful affected jobs
         run: python3 scripts/quality/ci_selection.py verify

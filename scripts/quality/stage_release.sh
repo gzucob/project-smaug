@@ -3,8 +3,6 @@
 set -euo pipefail
 
 repo="repos/$GITHUB_REPOSITORY"
-target=${RELEASE_COMMIT:-$GITHUB_SHA}
-source=${RELEASE_SOURCE:-$PWD}
 stage=$(mktemp -d "$RUNNER_TEMP/smaug-publication.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 latest=$(gh api "$repo/releases/latest")
@@ -13,34 +11,16 @@ previous_sha=$(jq -er '.target_commitish | select(test("^[a-f0-9]{40}$"))' <<< "
 site_url=$(gh api "$repo/pages" --jq '.html_url')
 [[ "$site_url" == https://* ]]
 echo "previous=$previous" >> "$GITHUB_OUTPUT"
-echo "previous_sha=$previous_sha" >> "$GITHUB_OUTPUT"
 echo "site_url=$site_url" >> "$GITHUB_OUTPUT"
 
-if [[ "$previous" == "$VERSION" && "$previous_sha" == "$target" ]]; then
+if [[ "$previous" == "$VERSION" && "$previous_sha" == "$GITHUB_SHA" ]]; then
   curl -fsSL --retry 3 "${site_url%/}/release.json" |
     jq -e --arg version "$VERSION" '.version == $version' >/dev/null
   echo 'published=true' >> "$GITHUB_OUTPUT"
   exit 0
 fi
-git merge-base --is-ancestor "$previous_sha" "$target"
-[[ "$previous_sha" != "$target" ]]
-
-runtime="$stage/runtime"
-gh run download "$CANDIDATE_RUN" --name installer-runtime --dir "$runtime"
-for edition in backend full; do
-  jq -e --slurpfile record "$CANDIDATE" '
-    .version == $record[0].version and .commit == $record[0].tested
-    and .images.backend == $record[0].backend and .images.frontend == $record[0].frontend
-    and .snapshot != null
-    and ($record[0].snapshot_manifest == null or
-      (.snapshot.manifest_sha256 == $record[0].snapshot_manifest
-       and .snapshot.data_revision == $record[0].data_revision))' "$runtime/$edition/manifest.json" >/dev/null
-done
-for bundle in "smaug-backend-$VERSION" "smaug-full-$VERSION"; do
-  for extension in zip tar.gz; do
-    [[ -s "$runtime/$bundle.$extension.sha256" ]]
-  done
-done
+git merge-base --is-ancestor "$previous_sha" "$GITHUB_SHA"
+[[ "$previous_sha" != "$GITHUB_SHA" ]]
 
 if jq -e 'any(.assets[]; .name == "smaug-pages.tar.gz")' <<< "$latest" >/dev/null; then
   checksum=$(jq -er '.assets[] | select(.name == "smaug-pages.tar.gz") |
@@ -63,7 +43,7 @@ else
   done < <(gh api "$repo/deployments?environment=github-pages&per_page=30" |
     jq -r '.[] | [.id, .sha] | @tsv')
   [[ "$deployed" =~ ^[a-f0-9]{40}$ ]]
-  git merge-base --is-ancestor "$deployed" "$target"
+  git merge-base --is-ancestor "$deployed" "$GITHUB_SHA"
   git archive "$deployed" website | tar -x -C "$stage"
   (
     cd "$stage/website"
@@ -84,7 +64,7 @@ release_record() {
 
 existing=$(release_record)
 if [[ -n "$existing" ]]; then
-  jq -e --arg sha "$target" '.draft == true and .target_commitish == $sha' \
+  jq -e --arg sha "$GITHUB_SHA" '.draft == true and .target_commitish == $sha' \
     <<< "$existing" >/dev/null
 else
   tested=$(jq -er .tested "$CANDIDATE")
@@ -97,7 +77,7 @@ Use the installed Smaug shortcut to start, stop, update, or connect MCP without 
 
 The ZIP/tar runtime archives are for upgrades. Use a native installer for a fresh installation.
 EOF
-  gh release create "$VERSION" --draft --target "$target" \
+  gh release create "$VERSION" --draft --target "$GITHUB_SHA" \
     --title "Smaug $VERSION" --notes-file "$stage/release-notes.md"
 fi
 draft_id=$(release_record | jq -er 'select(.draft == true) | .id')
@@ -118,6 +98,19 @@ upload_verified() (
   gh release upload "$VERSION" "${assets[@]}" --clobber
 )
 
+runtime="$stage/runtime"
+gh run download "$CANDIDATE_RUN" --name installer-runtime --dir "$runtime"
+for edition in backend full; do
+  jq -e --slurpfile record "$CANDIDATE" '
+    .version == $record[0].version and .commit == $record[0].tested
+    and .images.backend == $record[0].backend and .images.frontend == $record[0].frontend
+    and .snapshot != null' "$runtime/$edition/manifest.json" >/dev/null
+done
+for bundle in "smaug-backend-$VERSION" "smaug-full-$VERSION"; do
+  for extension in zip tar.gz; do
+    [[ -s "$runtime/$bundle.$extension.sha256" ]]
+  done
+done
 upload_verified "$runtime"
 for system in linux windows darwin; do
   for arch in amd64 arm64; do
@@ -129,7 +122,7 @@ for system in linux windows darwin; do
 done
 
 (
-  cd "$source/website"
+  cd website
   npm ci
   SMAUG_RELEASE_TAG="$VERSION" SMAUG_RELEASE_DRAFT_ID="$draft_id" npm run prepare:release
   npm run build
