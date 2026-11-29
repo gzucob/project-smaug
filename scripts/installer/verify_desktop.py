@@ -1,4 +1,4 @@
-"""Verify native desktop artifacts on their target operating system.
+"""Verify native desktop packages, launchers and prepared payloads.
 
 Requires macOS disk-image tools or Windows. Runs only explicit help commands;
 never installs services, creates shortcuts, or changes an existing installation.
@@ -146,15 +146,38 @@ def verify_windows(
             print(f"Verified {binary.name}")
 
 
+def verify_linux(
+    output: Path, architectures: tuple[str, ...], *, prepared: bool
+) -> None:
+    """Verify Linux launchers for both supported ELF architectures."""
+    for prefix in PREFIXES:
+        for arch in architectures:
+            binary = output / f"{prefix}-linux-{arch}"
+            verify_checksum(binary)
+            with binary.open("rb") as stream:
+                header = stream.read(20)
+            if (
+                header[:6] != b"\x7fELF\x02\x01"
+                or int.from_bytes(header[18:20], "little")
+                != {"amd64": 62, "arm64": 183}[arch]
+            ):
+                raise ValueError(f"Wrong Linux architecture: {binary.name}")
+            if prepared:
+                verify_payload(binary)
+            print(f"Verified {binary.name}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, required=True)
-    parser.add_argument("--system", choices=("macos", "windows"), required=True)
+    parser.add_argument(
+        "--system", choices=("linux", "macos", "windows"), required=True
+    )
     parser.add_argument("--arch", choices=("amd64", "arm64"))
     parser.add_argument("--prepared", action="store_true")
     args = parser.parse_args()
-    verify = verify_macos if args.system == "macos" else verify_windows
-    verify(
+    verify = {"linux": verify_linux, "macos": verify_macos, "windows": verify_windows}
+    verify[args.system](
         args.input.resolve(),
         (args.arch,) if args.arch else ("amd64", "arm64"),
         prepared=args.prepared,

@@ -2,6 +2,16 @@ name: Build and verify release candidate
 
 on:
   workflow_call:
+    inputs:
+      snapshot_run_id:
+        type: string
+        default: ''
+      target:
+        type: string
+        default: all
+      test_only:
+        type: boolean
+        default: false
     outputs:
       backend:
         value: ${{ jobs.build.outputs.backend }}
@@ -11,7 +21,32 @@ on:
         value: ${{ jobs.build.outputs.version }}
 
 jobs:
+  targets:
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Select native targets
+        id: select
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          targets='[
+            {"target":"linux-amd64","system":"linux","arch":"amd64","runner":"ubuntu-22.04"},
+            {"target":"linux-arm64","system":"linux","arch":"arm64","runner":"ubuntu-22.04-arm"},
+            {"target":"windows-amd64","system":"windows","arch":"amd64","runner":"ubuntu-22.04"},
+            {"target":"windows-arm64","system":"windows","arch":"arm64","runner":"ubuntu-22.04"},
+            {"target":"macos-amd64","system":"darwin","arch":"amd64","runner":"macos-latest"},
+            {"target":"macos-arm64","system":"darwin","arch":"arm64","runner":"macos-latest"}
+          ]'
+          matrix=$(jq -ce --arg target "$TARGET" '
+            map(select($target == "all" or .target == $target))
+            | select(length > 0) | {include:.}' <<< "$targets")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: targets
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     permissions:
@@ -22,9 +57,10 @@ jobs:
       backend: ${{ steps.runtime.outputs.backend }}
       frontend: ${{ steps.runtime.outputs.frontend }}
       version: ${{ steps.runtime.outputs.version }}
+      data_revision: ${{ steps.snapshot.outputs.data_revision }}
     env:
       RELEASE_COMMIT: ${{ github.sha }}
-      SNAPSHOT_RUN_ID: ${{ vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
+      SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id || vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +68,14 @@ jobs:
           ref: ${{ env.RELEASE_COMMIT }}
       - name: Select a trusted snapshot handoff
         shell: bash
+        env:
+          EXPLICIT_SNAPSHOT: ${{ inputs.test_only }}
+          REQUESTED_SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id }}
         run: |
+          if [[ "$EXPLICIT_SNAPSHOT" == true && ! "$REQUESTED_SNAPSHOT_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo 'Enter the run ID of Stage a certified installer snapshot.' >&2
+            exit 1
+          fi
           if [[ ! "$SNAPSHOT_RUN_ID" =~ ^[0-9]+$ ]]; then
             echo 'Set SMAUG_PREPARED_SNAPSHOT_RUN_ID to the run containing the certified snapshot artifact.' >&2
             exit 1
@@ -41,6 +84,16 @@ jobs:
             --arg repo "$GITHUB_REPOSITORY" \
             '.head_repository.full_name == $repo and .conclusion == "success" and .event == "workflow_dispatch" and .path == ".github/workflows/prepared-snapshot.yml" and (.head_branch == "main" or .head_branch == "develop")'
           gh run download "$SNAPSHOT_RUN_ID" --name prepared-database-snapshot --dir "$RUNNER_TEMP/prepared"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: '3.13'
+      - name: Verify the certified snapshot before building images
+        id: snapshot
+        run: |
+          uv sync --frozen
+          uv run --frozen python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared"
+          revision=$(jq -er '.data_revision | select(test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/prepared/manifest.json")
+          echo "data_revision=$revision" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -50,17 +103,24 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Image names
         id: names
+        env:
+          TEST_ONLY: ${{ inputs.test_only }}
         run: |
           image_base="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "backend=$image_base-backend" >> "$GITHUB_OUTPUT"
           echo "frontend=$image_base-frontend" >> "$GITHUB_OUTPUT"
+          if [[ "$TEST_ONLY" == true ]]; then
+            echo "tag=test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=sha-$RELEASE_COMMIT" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/build-push-action@v6
         id: backend
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.names.outputs.backend }}:sha-${{ env.RELEASE_COMMIT }}
+          tags: ${{ steps.names.outputs.backend }}:${{ steps.names.outputs.tag }}
           build-args: APPLICATION_COMMIT=${{ env.RELEASE_COMMIT }}
           cache-from: type=gha,scope=release-backend
           cache-to: type=gha,mode=max,scope=release-backend
@@ -70,12 +130,9 @@ jobs:
           context: frontend
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.names.outputs.frontend }}:sha-${{ env.RELEASE_COMMIT }}
+          tags: ${{ steps.names.outputs.frontend }}:${{ steps.names.outputs.tag }}
           cache-from: type=gha,scope=release-frontend
           cache-to: type=gha,mode=max,scope=release-frontend
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: '3.13'
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.2'
@@ -86,7 +143,6 @@ jobs:
           BACKEND_IMAGE: ${{ steps.names.outputs.backend }}@${{ steps.backend.outputs.digest }}
           FRONTEND_IMAGE: ${{ steps.names.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
         run: |
-          uv sync --frozen
           epoch=$(git show -s --format=%ct "$RELEASE_COMMIT")
           version="$(date -u -d "@$epoch" +%Y.%m.%d)-${RELEASE_COMMIT:0:12}"
           uv run python scripts/installer/build_release.py --runtime-only --snapshot "$RUNNER_TEMP/prepared" --commit "$RELEASE_COMMIT" --version "$version" --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
@@ -108,17 +164,10 @@ jobs:
           overwrite: true
 
   native:
-    needs: build
+    needs: [targets, build]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { system: linux, arch: amd64, runner: ubuntu-22.04 }
-          - { system: linux, arch: arm64, runner: ubuntu-22.04-arm }
-          - { system: windows, arch: amd64, runner: ubuntu-22.04 }
-          - { system: windows, arch: arm64, runner: ubuntu-22.04 }
-          - { system: darwin, arch: amd64, runner: macos-latest }
-          - { system: darwin, arch: arm64, runner: macos-latest }
+      matrix: ${{ fromJSON(needs.targets.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -126,7 +175,7 @@ jobs:
       contents: read
     env:
       RELEASE_COMMIT: ${{ github.sha }}
-      SNAPSHOT_RUN_ID: ${{ vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
+      SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id || vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
       GH_TOKEN: ${{ github.token }}
       BACKEND_IMAGE: ${{ needs.build.outputs.backend }}
       FRONTEND_IMAGE: ${{ needs.build.outputs.frontend }}
@@ -162,7 +211,26 @@ jobs:
       - name: Verify Windows executables and their prepared payloads
         if: matrix.system == 'windows'
         run: python3 scripts/installer/verify_desktop.py --input dist/installers --system windows --arch "${{ matrix.arch }}" --prepared
+      - name: Verify Linux packages without importing databases
+        if: matrix.system == 'linux' && inputs.test_only
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -o pipefail
+          for prefix in smaug-installer smaug-backend-installer; do
+            launcher="$prefix-linux-$ARCH"
+            (
+              cd dist/installers
+              sha256sum --strict --check "$launcher.sha256" "$launcher.deb.sha256"
+              [[ $(dpkg-deb -f "$launcher.deb" Architecture) == "$ARCH" ]]
+              dpkg-deb --fsys-tarfile "$launcher.deb" |
+                tar -xOf - "./usr/lib/$prefix/$prefix" |
+                sha256sum --check <(sed "s/  $launcher$/  -/" "$launcher.sha256")
+            )
+          done
+          python3 scripts/installer/verify_desktop.py --input dist/installers --system linux --arch "$ARCH" --prepared
       - uses: actions/upload-artifact@v4
+        id: native-artifact
         with:
           name: native-${{ matrix.system }}-${{ matrix.arch }}
           path: |
@@ -178,8 +246,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+      - name: Summarize test installer downloads
+        if: inputs.test_only
+        env:
+          TARGET: ${{ matrix.target }}
+          DATA_REVISION: ${{ needs.build.outputs.data_revision }}
+          ARTIFACT_URL: ${{ steps.native-artifact.outputs.artifact-url }}
+        run: |
+          {
+            printf '### Installers for %s\n\n' "$TARGET"
+            printf -- '- Commit: `%s`\n- Data revision: `%s`\n' "$RELEASE_COMMIT" "$DATA_REVISION"
+            printf -- '- Backend: `%s`\n- Frontend: `%s`\n' "$BACKEND_IMAGE" "$FRONTEND_IMAGE"
+            printf -- '- [Full and Backend installers with checksums](%s)\n' "$ARTIFACT_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Verify both Linux native installations
-        if: matrix.system == 'linux'
+        if: matrix.system == 'linux' && !inputs.test_only
         shell: bash
         run: |
           # The native artifacts are already uploaded. Free the duplicate
