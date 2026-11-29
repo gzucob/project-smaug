@@ -295,6 +295,20 @@ atualiza `website/public/release.json`; ele exige todos os instaladores e checks
    Pages ficaram como `skipped`. Em uma publicação, confira a verificação da
    release e do Pages ou, caso ela falhe, o resultado do rollback.
 
+### Publicar manualmente uma promoção anterior
+
+Configure o ambiente `main-manual-release` no GitHub para aceitar apenas
+`main`, com `gzucob` como único revisor obrigatório. Permita a aprovação da
+própria execução pelo proprietário e desative o bypass administrativo.
+
+Em **Actions → Publish validated release → Run workflow**, selecione `main`,
+informe o SHA completo do merge `no-release` e o ID da execução do snapshot
+compatível. Confirme o SHA e a base antes de aprovar **Approve manual
+publication**, depois das regressões e da verificação da matriz completa.
+Para repetir uma tentativa, use **Run workflow** para registrar uma nova
+aprovação. O GitHub rejeita commits sem uma promoção `no-release` validada
+ou que não sejam posteriores à release pública atual.
+
 Antes e depois de uma promoção sem publicação, compare a release apontada
 como `latest`, o deploy bem-sucedido do ambiente `github-pages` e a versão
 do manifesto público. Os três valores devem permanecer iguais. Em uma
