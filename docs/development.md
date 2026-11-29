@@ -226,6 +226,21 @@ O empacotamento `.dmg` usa `hdiutil` no runner macOS; os pacotes
 `.deb` usam `dpkg-deb`, necessário no host de empacotamento. A preparação
 roda na conta do usuário, depois da instalação do pacote.
 
+### Gerar instaladores para teste
+
+Em **Actions → Build installers for testing → Run workflow**, selecione
+`develop`, informe o ID da execução de **Stage a certified installer snapshot**
+e escolha um alvo. O padrão é Windows amd64. Cada alvo inclui as edições
+Completo e Backend, com os checksums, na seção **Artifacts** por sete dias.
+O resumo registra o commit de `develop`, a revisão da base e as imagens Docker
+por digest. A mesma execução de preparação pode ser reutilizada enquanto seu
+artefato estiver disponível e compatível com o código.
+
+Confira o SHA-256 antes de rodar o instalador com Docker em um ambiente
+descartável. No Windows, use uma conta separada ou uma VM para isolar o atalho
+e o `PATH` da sua conta. A execução manual gera pacotes para teste no Actions.
+A publicação oficial continua pelo fluxo de promoção.
+
 Os guias de instalação e MCP, também distribuídos nos pacotes, têm uma única fonte:
 `src/smaug/shared/setup_guide.md`. Após editá-la, execute
 `uv run python scripts/render_setup_guide.py`.

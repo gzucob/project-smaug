@@ -236,7 +236,10 @@ jobs:
 
   desktop-packages:
     needs: [changes, installer, manager-source]
-    if: needs.changes.outputs.desktop-packages == 'true'
+    if: >-
+      ${{ !cancelled() && needs.changes.result == 'success' &&
+      needs.changes.outputs.desktop-packages == 'true' &&
+      needs.installer.result == 'success' && needs.manager-source.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:

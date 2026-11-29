@@ -1,0 +1,3 @@
+# Release tooling runs in Linux, including from a Windows Docker bind mount.
+scripts/quality/*.sh text eol=lf
+scripts/quality/*.jq text eol=lf

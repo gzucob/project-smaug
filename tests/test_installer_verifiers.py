@@ -3,11 +3,63 @@
 import hashlib
 import io
 import json
+import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+import yaml
 from scripts.installer import installation_regression, verify_desktop, verify_prepared
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or not shutil.which("jq"),
+    reason="The workflow selects the matrix with Bash and jq",
+)
+@pytest.mark.parametrize(
+    ("target", "count"), [("windows-amd64", 1), ("all", 6), ("other", 0)]
+)
+def test_manual_installer_dispatch_uses_only_the_selected_targets(
+    tmp_path: Path, target: str, count: int
+) -> None:
+    dispatch = yaml.load(
+        (WORKFLOWS / "test-installers.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    assert list(dispatch["on"]) == ["workflow_dispatch"]
+    assert dispatch["on"]["workflow_dispatch"]["inputs"]["target"]["default"] == (
+        "windows-amd64"
+    )
+    assert dispatch["jobs"]["build"]["if"] == "github.ref == 'refs/heads/develop'"
+    assert "contents: write" not in (WORKFLOWS / "test-installers.yml").read_text(
+        encoding="utf-8"
+    )
+    workflow = yaml.safe_load(
+        (WORKFLOWS / "release-candidate.yml").read_text(encoding="utf-8")
+    )
+    step = workflow["jobs"]["targets"]["steps"][0]["run"]
+    output = tmp_path / "output"
+    result = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", step],
+        env={**os.environ, "TARGET": target, "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if count == 0:
+        assert result.returncode != 0
+        assert not output.exists()
+        return
+    assert result.returncode == 0, result.stderr
+    matrix = json.loads(output.read_text(encoding="utf-8").removeprefix("matrix="))
+    assert len(matrix["include"]) == count
+    if count == 1:
+        assert matrix["include"][0]["target"] == target
 
 
 def test_desktop_verifier_checks_both_release_and_embedded_snapshot_digests(
@@ -53,6 +105,24 @@ def test_desktop_verifier_checks_both_release_and_embedded_snapshot_digests(
         verify_desktop.verify_checksum(asset)
     with pytest.raises(ValueError, match="Missing prepared payload"):
         verify_desktop.verify_payload(asset)
+
+
+def test_linux_verifier_checks_both_launchers_and_rejects_foreign_architecture(
+    tmp_path: Path,
+) -> None:
+    def write_launcher(prefix: str, machine: int) -> None:
+        launcher = tmp_path / f"{prefix}-linux-arm64"
+        elf = b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little")
+        launcher.write_bytes(elf)
+        checksum = hashlib.sha256(elf).hexdigest()
+        launcher.with_suffix(".sha256").write_text(f"{checksum}  {launcher.name}\n")
+
+    for prefix in ("smaug-installer", "smaug-backend-installer"):
+        write_launcher(prefix, 183)
+    verify_desktop.verify_linux(tmp_path, ("arm64",), prepared=False)
+    write_launcher("smaug-backend-installer", 62)
+    with pytest.raises(ValueError, match="Wrong Linux architecture"):
+        verify_desktop.verify_linux(tmp_path, ("arm64",), prepared=False)
 
 
 def test_prepared_verifier_only_cleans_the_disposable_owned_project(
