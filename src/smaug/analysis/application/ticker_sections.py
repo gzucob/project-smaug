@@ -7,6 +7,8 @@ from smaug.analysis.domain.ticker_sections import (
     DividendHistory,
     DividendHistoryReader,
     SectionAnalysisReader,
+    ShareholdingReader,
+    ShareholdingSection,
     TickerSectionRepository,
 )
 from smaug.portfolio.domain.share_classes import (
@@ -15,27 +17,41 @@ from smaug.portfolio.domain.share_classes import (
 )
 
 
-class PublishDividendHistories:
+class PublishTickerSections:
     def __init__(
         self,
         analyses: SectionAnalysisReader,
         source: Callable[[TickerAnalysis], DividendHistoryReader],
-        store: TickerSectionRepository[DividendHistory],
+        dividends: TickerSectionRepository[DividendHistory],
+        shareholder_source: Callable[[TickerAnalysis], ShareholdingReader],
+        shareholders: TickerSectionRepository[ShareholdingSection],
     ) -> None:
         self._analyses = analyses
         self._source = source
-        self._store = store
+        self._dividends = dividends
+        self._shareholder_source = shareholder_source
+        self._shareholders = shareholders
 
     async def execute(self, tickers: Sequence[str] | None = None) -> int:
         """Publish the sections for current analyses and count changed results."""
         updated = 0
         for analysis in await self._analyses.section_analyses(tickers):
-            updated += await self._store.save(
-                analysis.ticker, await self._prepare(analysis)
+            dividends = await self._prepare_dividends(analysis)
+            snapshot = await self._shareholder_source(analysis).latest(analysis.ticker)
+            shareholders = (
+                ShareholdingSection("available", None, snapshot, analysis.cd_cvm)
+                if snapshot is not None
+                else ShareholdingSection(
+                    "unavailable",
+                    "position_filing_missing_or_invalid",
+                    cd_cvm=analysis.cd_cvm,
+                )
             )
+            updated += await self._dividends.save(analysis.ticker, dividends)
+            updated += await self._shareholders.save(analysis.ticker, shareholders)
         return updated
 
-    async def _prepare(self, analysis: TickerAnalysis) -> DividendHistory:
+    async def _prepare_dividends(self, analysis: TickerAnalysis) -> DividendHistory:
         share_class = _b3_cash_share_class(analysis)
         if share_class is None:
             return DividendHistory(

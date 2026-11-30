@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 
 from smaug.analysis.domain.dividends import CashEvent
 from smaug.analysis.domain.entities import TickerAnalysis
+from smaug.analysis.domain.shareholding import ShareholdingSnapshot
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,3 +51,15 @@ class TickerSectionRepository[Section](Protocol):
     async def get(self, ticker: str) -> Section | None: ...
 
     async def save(self, ticker: str, section: Section) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ShareholdingSection:
+    coverage: Literal["available", "unavailable"]
+    reason: str | None
+    snapshot: ShareholdingSnapshot | None = None
+    cd_cvm: str | None = None
+
+
+class ShareholdingReader(Protocol):
+    async def latest(self, ticker: str) -> ShareholdingSnapshot | None: ...

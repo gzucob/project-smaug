@@ -56,7 +56,7 @@ from smaug.analysis.application.refresh_prices import (
     CheckPricesUseCase,
     RefreshPricesUseCase,
 )
-from smaug.analysis.application.ticker_sections import PublishDividendHistories
+from smaug.analysis.application.ticker_sections import PublishTickerSections
 from smaug.analysis.domain.entities import TickerAnalysis
 from smaug.analysis.domain.financials import IssuerIdentity
 from smaug.analysis.domain.incremental import RefreshCheckpoint, RefreshScope
@@ -82,6 +82,7 @@ from smaug.analysis.infrastructure.mongo_fundamentals import MongoFundamentalsRe
 from smaug.analysis.infrastructure.mongo_governance import MongoGovernanceReader
 from smaug.analysis.infrastructure.mongo_incremental import MongoRefreshInputs
 from smaug.analysis.infrastructure.mongo_prices import MongoCotahistArchive
+from smaug.analysis.infrastructure.mongo_shareholding import MongoShareholdingReader
 from smaug.analysis.infrastructure.quote_series import (
     B3BaseChanges,
     B3PriceProvider,
@@ -95,7 +96,10 @@ from smaug.analysis.infrastructure.sql_price_refresh import (
     price_refresh_lock,
 )
 from smaug.analysis.infrastructure.sql_repository import SqlAlchemyAnalysisRepository
-from smaug.analysis.infrastructure.sql_ticker_sections import dividend_histories
+from smaug.analysis.infrastructure.sql_ticker_sections import (
+    dividend_histories,
+    shareholder_positions,
+)
 from smaug.analysis.infrastructure.succession import (
     CodeSuccession,
     SuccessionPriceProvider,
@@ -2170,10 +2174,20 @@ async def _publish_sections(
             validation_collection=database["ingestion_validations"],
         )
 
-    return await PublishDividendHistories(
+    def shareholder_source(analysis: TickerAnalysis) -> MongoShareholdingReader:
+        return MongoShareholdingReader(
+            database["raw_ingestions"],
+            registrant_resolver=lambda _ticker: analysis.cd_cvm,
+            validation_collection=database["ingestion_validations"],
+            published_at=analysis.computed_at,
+        )
+
+    return await PublishTickerSections(
         SqlAlchemyAnalysisRepository(sessions),
         dividend_source,
         dividend_histories(sessions),
+        shareholder_source,
+        shareholder_positions(sessions),
     ).execute(tickers)
 
 

@@ -61,14 +61,16 @@ from smaug.analysis.domain.indicators import (
 from smaug.analysis.domain.outcomes import AnalysisStatus, NoAnalysisReason
 from smaug.analysis.domain.price_history import PriceHistory
 from smaug.analysis.domain.price_refresh import RefreshIssueReason
-from smaug.analysis.domain.ticker_sections import DividendHistory
+from smaug.analysis.domain.ticker_sections import DividendHistory, ShareholdingSection
 from smaug.analysis.infrastructure.formulas import formula_references
-from smaug.analysis.infrastructure.mongo_shareholding import MongoShareholdingReader
 from smaug.analysis.infrastructure.sql_price_history import SqlPriceHistoryRepository
 from smaug.analysis.infrastructure.sql_price_refresh import SqlPriceRefreshRepository
 from smaug.analysis.infrastructure.sql_repository import SqlAlchemyAnalysisRepository
 from smaug.analysis.infrastructure.sql_summary import SqlAnalysisSummaryReader
-from smaug.analysis.infrastructure.sql_ticker_sections import dividend_histories
+from smaug.analysis.infrastructure.sql_ticker_sections import (
+    dividend_histories,
+    shareholder_positions,
+)
 from smaug.portfolio.application.manage_portfolio import ManagePortfolioUseCase
 from smaug.portfolio.domain.entities import PortfolioTicker
 from smaug.portfolio.domain.share_classes import (
@@ -87,6 +89,7 @@ _settings = get_settings()
 _session_factory = create_session_factory(create_engine(_settings))
 _repository = SqlAlchemyAnalysisRepository(_session_factory)
 _dividends = dividend_histories(_session_factory)
+_shareholders = shareholder_positions(_session_factory)
 _summaries = ReadAnalysisSummariesUseCase(SqlAnalysisSummaryReader(_session_factory))
 _price_history = ReadPriceHistoryUseCase(SqlPriceHistoryRepository(_session_factory))
 _portfolio = ManagePortfolioUseCase(SqlAlchemyPortfolioRepository(_session_factory))
@@ -1086,32 +1089,15 @@ async def get_dividend_history(ticker: str) -> CashDividendHistoryResponse:
     return _to_dividend_history_response(symbol, history)
 
 
-@app.get("/shareholders/{ticker}/position", response_model=ShareholdingResponse)
-async def get_shareholding_position(
-    ticker: str, request: Request
+def _to_shareholding_response(
+    ticker: str, section: ShareholdingSection
 ) -> ShareholdingResponse:
-    """Read direct positions from the latest mirrored CVM FRE filing."""
-    symbol = ticker.strip().upper()
-    analysis = await _repository.latest(symbol)
-    if analysis is None:
-        history = await _repository.history(symbol)
-        analysis = history[-1] if history else None
-    if analysis is None:
-        raise HTTPException(status_code=404, detail=f"No analysis for {ticker}")
-
-    database = request.app.state.mongo_database
-    reader = MongoShareholdingReader(
-        database["raw_ingestions"],
-        registrant_resolver=lambda _ticker: analysis.cd_cvm,
-        validation_collection=database["ingestion_validations"],
-        published_at=analysis.computed_at,
-    )
-    snapshot = await reader.latest(symbol)
+    snapshot = section.snapshot
     if snapshot is None:
         return ShareholdingResponse(
-            ticker=symbol,
-            coverage="unavailable",
-            reason="position_filing_missing_or_invalid",
+            ticker=ticker,
+            coverage=section.coverage,
+            reason=section.reason,
             reference_date=None,
             version=None,
             archive_year=None,
@@ -1119,9 +1105,9 @@ async def get_shareholding_position(
         )
 
     return ShareholdingResponse(
-        ticker=symbol,
-        coverage="available",
-        reason=None,
+        ticker=ticker,
+        coverage=section.coverage,
+        reason=section.reason,
         reference_date=snapshot.reference_date,
         version=snapshot.version,
         archive_year=snapshot.archive_year,
@@ -1149,6 +1135,20 @@ async def get_shareholding_position(
             for position in snapshot.direct_positions
         ],
     )
+
+
+@app.get("/shareholders/{ticker}/position", response_model=ShareholdingResponse)
+async def get_shareholding_position(ticker: str) -> ShareholdingResponse:
+    """Read the CVM shareholder position published by the CLI."""
+    symbol = ticker.strip().upper()
+    section = await _shareholders.get(symbol)
+    if section is None:
+        if not await _repository.section_analyses((symbol,)):
+            raise HTTPException(status_code=404, detail=f"No analysis for {ticker}")
+        section = ShareholdingSection(
+            "unavailable", "position_filing_missing_or_invalid"
+        )
+    return _to_shareholding_response(symbol, section)
 
 
 class HistoricalCloseResponse(BaseModel):

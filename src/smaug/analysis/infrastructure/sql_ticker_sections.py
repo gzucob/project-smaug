@@ -6,7 +6,7 @@ from pydantic import TypeAdapter
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from smaug.analysis.domain.ticker_sections import DividendHistory
+from smaug.analysis.domain.ticker_sections import DividendHistory, ShareholdingSection
 from smaug.analysis.infrastructure.sqlalchemy_models import TickerSectionRow
 
 
@@ -49,4 +49,12 @@ def dividend_histories(
 ) -> SqlTickerSectionRepository[DividendHistory]:
     return SqlTickerSectionRepository(
         sessions, "dividends", TypeAdapter(DividendHistory)
+    )
+
+
+def shareholder_positions(
+    sessions: async_sessionmaker[AsyncSession],
+) -> SqlTickerSectionRepository[ShareholdingSection]:
+    return SqlTickerSectionRepository(
+        sessions, "shareholders", TypeAdapter(ShareholdingSection)
     )
