@@ -55,7 +55,7 @@ async def test_published_migrations_rebuild_and_remove_their_postgres_schema() -
     # published history whose downgrades still declare a schema change.
     revisions = list(
         ScriptDirectory.from_config(Config("alembic.ini")).iterate_revisions(
-            "0048", "base"
+            "0049", "base"
         )
     )
     engine = create_async_engine(os.environ["SMAUG_TEST_POSTGRES_URI"])

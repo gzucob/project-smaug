@@ -18,6 +18,7 @@ from smaug.shared.logging import get_logger
 logger = get_logger(__name__)
 
 CASH_DIVIDEND_B3_MODULE = "CASH_DIVIDEND_B3"
+CASH_BATCH_PREFIX = "GetListedCashDividends:"
 LISTING_B3_MODULE = "LISTING_B3"
 
 # B3 files a payment once per class at rates that differ, so a plain ticker reads
@@ -218,7 +219,7 @@ class MongoCashEventReader:
             {
                 "source": "b3",
                 "module": CASH_DIVIDEND_B3_MODULE,
-                "batch": f"GetListedCashDividends:{root}",
+                "batch": f"{CASH_BATCH_PREFIX}{root}",
             },
             sort=[("recorded_at", -1)],
         )

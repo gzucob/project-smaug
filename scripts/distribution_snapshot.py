@@ -41,7 +41,20 @@ MONGO_COLLECTIONS = (
     "source_input_archives",
     "source_input_rows",
 )
-SQL_TABLES = ("ticker_analysis", "analysis_outcomes", "price_histories")
+SQL_TABLE_ORDER = {
+    "ticker_analysis": "id",
+    "analysis_outcomes": "id",
+    "price_histories": "id",
+    "ticker_sections": "section, ticker",
+}
+MISSING_TICKER_SECTIONS_SQL = """
+SELECT count(*) FROM (
+    SELECT ticker, section
+    FROM (SELECT DISTINCT ticker FROM ticker_analysis) analyzed
+    CROSS JOIN (VALUES ('dividends'), ('shareholders')) expected(section)
+    EXCEPT SELECT ticker, section FROM ticker_sections
+) missing
+"""
 EMPTY_TABLES = (
     "portfolio",
     "price_refresh_status",
@@ -513,7 +526,7 @@ class Builder:
         """,
         )
         sql_hashes = {}
-        for table in SQL_TABLES:
+        for table, order in SQL_TABLE_ORDER.items():
             path = self.work / f"{postgres}-{table}.jsonl"
             self.stream(
                 [
@@ -530,7 +543,7 @@ class Builder:
                     "smaug",
                     "-c",
                     f"COPY (SELECT row_to_json(t) FROM {table} t "
-                    "ORDER BY id) TO STDOUT",
+                    f"ORDER BY {order}) TO STDOUT",
                 ],
                 path,
             )
@@ -539,6 +552,7 @@ class Builder:
             metadata["coverage"][table] = int(
                 self.sql(postgres, f"SELECT count(*) FROM {table}")
             )
+        self.require_ticker_sections(postgres)
         for table in EMPTY_TABLES:
             if int(self.sql(postgres, f"SELECT count(*) FROM {table}")):
                 raise ValueError(f"Private/operational state in {table}")
@@ -579,6 +593,12 @@ class Builder:
             json.dumps([metadata["mongo_hashes"], sql_hashes], sort_keys=True).encode()
         ).hexdigest()
         return dict(metadata)
+
+    def require_ticker_sections(self, postgres: str) -> None:
+        """Require both section records for each ticker with a published analysis."""
+        missing = self.sql(postgres, MISSING_TICKER_SECTIONS_SQL)
+        if missing != "0":
+            raise ValueError(f"Missing published ticker sections: {missing}")
 
     def command(self, args: list[str], env: dict[str, str], log: str) -> None:
         with (self.work / log).open("wb") as stream:

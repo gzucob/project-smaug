@@ -110,6 +110,13 @@ As mesmas operaÃ§Ãµes podem ser executadas em uma instalaÃ§Ã£o Docker com
 `smaug cli`, por exemplo `smaug cli doctor --all`. Elas nÃ£o sÃ£o etapas manuais
 da instalaÃ§Ã£o normal.
 
+Depois de migrar uma instalação que já tem análises, execute
+`smaug cli publish-sections` para preencher dividendos e composição acionária a
+partir do espelho local. No checkout, use `uv run smaug publish-sections`.
+O comando pode ser executado novamente. Snapshots novos já incluem essas seções.
+O `sync-updates` publica alterações de registros brutos e decisões de validação
+que afetam as seções.
+
 A API documenta seus contratos em `/docs`. `/health` identifica o processo e o
 commit. `/ready` verifica a conexÃ£o com os dois bancos, confere a migraÃ§Ã£o do
 PostgreSQL e informa se hÃ¡ anÃ¡lises publicadas. A checagem do MongoDB usa um

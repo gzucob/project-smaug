@@ -1499,8 +1499,10 @@ class SqlAlchemyAnalysisRepository:
             rows = (await session.execute(stmt)).scalars().all()
         return [_to_entity(row) for row in rows]
 
-    async def has_latest(self) -> bool:
-        query = select(TickerAnalysisRow.id).where(TickerAnalysisRow.view == VIEW_TTM)
+    async def has_analysis(self) -> bool:
+        query = select(TickerAnalysisRow.id).where(
+            TickerAnalysisRow.view.in_((VIEW_TTM, VIEW_CLOSED_YEAR))
+        )
         async with self._session_factory() as session:
             return bool(await session.scalar(select(query.exists())))
 

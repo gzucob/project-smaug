@@ -279,6 +279,7 @@ class RefreshCheckpointRow(Base):
     """The MongoDB inputs represented by the last committed background update."""
 
     __tablename__ = "refresh_checkpoint"
+    section_sources: Mapped[dict[str, str | None] | None] = mapped_column(JSON)
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_refresh_checkpoint_singleton"),
     )

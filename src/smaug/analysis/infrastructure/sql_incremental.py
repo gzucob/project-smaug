@@ -1,9 +1,11 @@
 """Persist the incremental checkpoint on the publication connection."""
 
+from dataclasses import asdict
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from smaug.analysis.domain.incremental import RefreshCheckpoint
+from smaug.analysis.domain.incremental import RefreshCheckpoint, SectionSourceCursor
 from smaug.analysis.infrastructure.sqlalchemy_models import RefreshCheckpointRow
 
 
@@ -15,7 +17,14 @@ class SqlRefreshCheckpoint:
         async with self._sessions() as session:
             row = await session.get(RefreshCheckpointRow, 1)
         return (
-            RefreshCheckpoint(row.raw_id, row.archives, frozenset(row.retry_tickers))
+            RefreshCheckpoint(
+                row.raw_id,
+                row.archives,
+                frozenset(row.retry_tickers),
+                SectionSourceCursor(**row.section_sources)
+                if row.section_sources is not None
+                else None,
+            )
             if row is not None
             else None
         )
@@ -36,6 +45,9 @@ class SqlRefreshCheckpoint:
                     raw_id=checkpoint.raw_id,
                     archives=dict(checkpoint.archives),
                     retry_tickers=sorted(checkpoint.retry_tickers),
+                    section_sources=asdict(checkpoint.section_sources)
+                    if checkpoint.section_sources is not None
+                    else None,
                 )
             )
             if publish:
