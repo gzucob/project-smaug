@@ -1504,6 +1504,28 @@ class SqlAlchemyAnalysisRepository:
         async with self._session_factory() as session:
             return bool(await session.scalar(select(query.exists())))
 
+    async def section_analyses(
+        self, tickers: Sequence[str] | None
+    ) -> list[TickerAnalysis]:
+        """Select the live analysis, falling back to the latest closed year."""
+        stmt = (
+            select(TickerAnalysisRow)
+            .distinct(TickerAnalysisRow.ticker)
+            .where(TickerAnalysisRow.view.in_((VIEW_TTM, VIEW_CLOSED_YEAR)))
+            .order_by(
+                TickerAnalysisRow.ticker,
+                (TickerAnalysisRow.view == VIEW_TTM).desc(),
+                TickerAnalysisRow.reference_date.desc(),
+                TickerAnalysisRow.computed_at.desc(),
+                TickerAnalysisRow.id.desc(),
+            )
+        )
+        if tickers is not None:
+            stmt = stmt.where(TickerAnalysisRow.ticker.in_(tickers))
+        async with self._session_factory() as session:
+            rows = (await session.scalars(stmt)).all()
+        return [_to_entity(row) for row in rows]
+
     async def history(self, ticker: str) -> list[TickerAnalysis]:
         """Latest computation per closed fiscal year, oldest → newest."""
         stmt = (

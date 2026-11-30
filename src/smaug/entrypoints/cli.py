@@ -27,6 +27,7 @@ from uuid import uuid4
 
 import httpx
 import typer
+from pymongo.asynchronous.database import AsyncDatabase
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from smaug.analysis.application.analyze import (
@@ -55,6 +56,7 @@ from smaug.analysis.application.refresh_prices import (
     CheckPricesUseCase,
     RefreshPricesUseCase,
 )
+from smaug.analysis.application.ticker_sections import PublishDividendHistories
 from smaug.analysis.domain.entities import TickerAnalysis
 from smaug.analysis.domain.financials import IssuerIdentity
 from smaug.analysis.domain.incremental import RefreshCheckpoint, RefreshScope
@@ -93,6 +95,7 @@ from smaug.analysis.infrastructure.sql_price_refresh import (
     price_refresh_lock,
 )
 from smaug.analysis.infrastructure.sql_repository import SqlAlchemyAnalysisRepository
+from smaug.analysis.infrastructure.sql_ticker_sections import dividend_histories
 from smaug.analysis.infrastructure.succession import (
     CodeSuccession,
     SuccessionPriceProvider,
@@ -2134,6 +2137,47 @@ def analyze(
 
 
 @app.command()
+def publish_sections() -> None:
+    """Backfill ticker sections for existing analyses from the source mirror."""
+    updated = _guarded(_with_refresh_lock(_run_publish_sections))
+    typer.echo(f"{updated} ticker sections updated")
+
+
+async def _run_publish_sections() -> int:
+    settings = get_settings()
+    engine = create_engine(settings)
+    try:
+        mongo = await init_database(settings)
+        try:
+            return await _publish_sections(
+                create_session_factory(engine), mongo[settings.mongo_db]
+            )
+        finally:
+            await mongo.close()
+    finally:
+        await engine.dispose()
+
+
+async def _publish_sections(
+    sessions: async_sessionmaker[AsyncSession],
+    database: AsyncDatabase[dict[str, Any]],  # Unstructured source documents.
+    tickers: Sequence[str] | None = None,
+) -> int:
+    def dividend_source(analysis: TickerAnalysis) -> MongoCashEventReader:
+        return MongoCashEventReader(
+            database["raw_ingestions"],
+            registrant_resolver=lambda _ticker: analysis.cd_cvm,
+            validation_collection=database["ingestion_validations"],
+        )
+
+    return await PublishDividendHistories(
+        SqlAlchemyAnalysisRepository(sessions),
+        dividend_source,
+        dividend_histories(sessions),
+    ).execute(tickers)
+
+
+@app.command()
 def sync_fundamentals() -> None:
     """Sync pending financial disclosures and related CVM evidence into MongoDB."""
     raise typer.Exit(code=_guarded(_run_sync_fundamentals()))
@@ -3044,6 +3088,12 @@ async def _run_analyze(
             )
             return 0
         run = await use_case.execute(tickers, unavailable=unavailable)
+        if run.analyses:
+            await _publish_sections(
+                write_sessions or session_factory,
+                mongo[settings.mongo_db],
+                tuple({analysis.ticker for analysis in run.analyses}),
+            )
     finally:
         await mongo.close()
         await engine.dispose()

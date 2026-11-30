@@ -297,11 +297,14 @@ async def test_payment_dates_require_matching_b3_class_rate_kind_and_rights_date
             ]
         },
     }
-    cash = _document("PN", value="120", event_type="JCP", percentage="")
+    cash = {
+        **_document("PN", value="120", event_type="JCP", percentage=""),
+        "_id": "cash-row",
+    }
     reader = MongoCashEventReader(
         FakeCollection(
             [
-                _listing(payload),
+                {**_listing(payload), "_id": "listing-row"},
                 _listing({}, day=1),
                 {**_listing({}), "fetched_at": None},
                 cash,
@@ -315,6 +318,12 @@ async def test_payment_dates_require_matching_b3_class_rate_kind_and_rights_date
     assert await reader.payment_dates(
         "PETR4", (event, replace(event, amount_per_share=None))
     ) == ((date(2024, 5, 29), date(2024, 6, 27)), ())
+    payments, source = await reader.history_for_class("PETR4", share_class="PN")
+    (payment,) = payments or ()
+    assert payment.event == event
+    assert payment.payment_dates == (date(2024, 5, 29), date(2024, 6, 27))
+    assert source.cash_rows == ("cash-row",)
+    assert source.listing_row == "listing-row"
 
 
 @pytest.mark.parametrize(

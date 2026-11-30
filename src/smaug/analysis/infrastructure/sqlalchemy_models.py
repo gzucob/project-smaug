@@ -24,11 +24,22 @@ from sqlalchemy import (
     Text,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     """Declarative base for the analysis schema."""
+
+
+class TickerSectionRow(Base):
+    """The current published result and evidence for one ticker section."""
+
+    __tablename__ = "ticker_sections"
+
+    section: Mapped[str] = mapped_column(String(24), primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(12), primary_key=True)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB)
 
 
 class TickerAnalysisRow(Base):
