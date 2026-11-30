@@ -111,9 +111,13 @@ As mesmas operações podem ser executadas em uma instalação Docker com
 da instalação normal.
 
 A API documenta seus contratos em `/docs`. `/health` identifica o processo e o
-commit; `/ready` verifica os bancos e a migração e informa se há análises.
-A prontidão dos serviços é diferente da conclusão da preparação: o gerenciador
-só conclui a instalação após ingestão, análise, histórico de preços e validação.
+commit. `/ready` verifica a conexão com os dois bancos, confere a migração do
+PostgreSQL e informa se há análises publicadas. A checagem do MongoDB usa um
+`ping` e funciona com as coleções vazias.
+
+As consultas de análises, preços, dividendos, composição acionária e revisão da
+interface usam resultados publicados no PostgreSQL. A ingestão, a validação e a
+preparação desses resultados usam o espelho bruto do MongoDB.
 
 Para desenvolver o MCP a partir do checkout, mantenha a API em execução e rode
 `uv run smaug-mcp`. `MCP_API_BASE_URL` seleciona a API. O transporte é stdio;

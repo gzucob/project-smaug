@@ -98,7 +98,7 @@ _ui_revision = UiRevisionReader(_session_factory)
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Open the raw mirror for read-only history and filing requests."""
+    """Open the MongoDB connection for readiness and scheduled CLI updates."""
     client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(_settings.mongo_uri)
     _app.state.mongo_database = client[_settings.mongo_db]
 
