@@ -93,6 +93,7 @@ _shareholders = shareholder_positions(_session_factory)
 _summaries = ReadAnalysisSummariesUseCase(SqlAnalysisSummaryReader(_session_factory))
 _price_history = ReadPriceHistoryUseCase(SqlPriceHistoryRepository(_session_factory))
 _portfolio = ManagePortfolioUseCase(SqlAlchemyPortfolioRepository(_session_factory))
+_ui_revision = UiRevisionReader(_session_factory)
 
 
 @asynccontextmanager
@@ -100,9 +101,6 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Open the raw mirror for read-only history and filing requests."""
     client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(_settings.mongo_uri)
     _app.state.mongo_database = client[_settings.mongo_db]
-    _app.state.ui_revision = UiRevisionReader(
-        _session_factory, _app.state.mongo_database
-    )
 
     async def start_updates_when_ready() -> None:
         reader = ReadinessReader(_session_factory, _app.state.mongo_database)
@@ -980,8 +978,8 @@ class DataRevisionResponse(BaseModel):
 
 
 @app.get("/data/revision", response_model=DataRevisionResponse)
-async def get_data_revision(request: Request) -> DataRevisionResponse:
-    return DataRevisionResponse(revision=await request.app.state.ui_revision.latest())
+async def get_data_revision() -> DataRevisionResponse:
+    return DataRevisionResponse(revision=await _ui_revision.latest())
 
 
 @app.get("/analysis/{ticker}", response_model=TickerViewsResponse)
