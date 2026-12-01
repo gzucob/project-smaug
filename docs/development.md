@@ -110,10 +110,21 @@ As mesmas operações podem ser executadas em uma instalação Docker com
 `smaug cli`, por exemplo `smaug cli doctor --all`. Elas não são etapas manuais
 da instalação normal.
 
+Depois de migrar uma instala��o que j� tem an�lises, execute
+`smaug cli publish-sections` para preencher dividendos e composi��o acion�ria a
+partir do espelho local. No checkout, use `uv run smaug publish-sections`.
+O comando pode ser executado novamente. Snapshots novos j� incluem essas se��es.
+O `sync-updates` publica altera��es de registros brutos e decis�es de valida��o
+que afetam as se��es.
+
 A API documenta seus contratos em `/docs`. `/health` identifica o processo e o
-commit; `/ready` verifica os bancos e a migração e informa se há análises.
-A prontidão dos serviços é diferente da conclusão da preparação: o gerenciador
-só conclui a instalação após ingestão, análise, histórico de preços e validação.
+commit. `/ready` verifica a conexão com os dois bancos, confere a migração do
+PostgreSQL e informa se há análises publicadas. A checagem do MongoDB usa um
+`ping` e funciona com as coleções vazias.
+
+As consultas de análises, preços, dividendos, composição acionária e revisão da
+interface usam resultados publicados no PostgreSQL. A ingestão, a validação e a
+preparação desses resultados usam o espelho bruto do MongoDB.
 
 Para desenvolver o MCP a partir do checkout, mantenha a API em execução e rode
 `uv run smaug-mcp`. `MCP_API_BASE_URL` seleciona a API. O transporte é stdio;

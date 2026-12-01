@@ -27,6 +27,7 @@ from uuid import uuid4
 
 import httpx
 import typer
+from pymongo.asynchronous.database import AsyncDatabase
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from smaug.analysis.application.analyze import (
@@ -55,9 +56,15 @@ from smaug.analysis.application.refresh_prices import (
     CheckPricesUseCase,
     RefreshPricesUseCase,
 )
+from smaug.analysis.application.ticker_sections import PublishTickerSections
 from smaug.analysis.domain.entities import TickerAnalysis
 from smaug.analysis.domain.financials import IssuerIdentity
-from smaug.analysis.domain.incremental import RefreshCheckpoint, RefreshScope
+from smaug.analysis.domain.incremental import (
+    RefreshCheckpoint,
+    RefreshScope,
+    SectionRefreshScope,
+    SectionSourceCursor,
+)
 from smaug.analysis.domain.indicators import NullReason
 from smaug.analysis.domain.outcomes import NoAnalysisReason
 from smaug.analysis.domain.ports import (
@@ -80,6 +87,7 @@ from smaug.analysis.infrastructure.mongo_fundamentals import MongoFundamentalsRe
 from smaug.analysis.infrastructure.mongo_governance import MongoGovernanceReader
 from smaug.analysis.infrastructure.mongo_incremental import MongoRefreshInputs
 from smaug.analysis.infrastructure.mongo_prices import MongoCotahistArchive
+from smaug.analysis.infrastructure.mongo_shareholding import MongoShareholdingReader
 from smaug.analysis.infrastructure.quote_series import (
     B3BaseChanges,
     B3PriceProvider,
@@ -93,6 +101,10 @@ from smaug.analysis.infrastructure.sql_price_refresh import (
     price_refresh_lock,
 )
 from smaug.analysis.infrastructure.sql_repository import SqlAlchemyAnalysisRepository
+from smaug.analysis.infrastructure.sql_ticker_sections import (
+    dividend_histories,
+    shareholder_positions,
+)
 from smaug.analysis.infrastructure.succession import (
     CodeSuccession,
     SuccessionPriceProvider,
@@ -2134,6 +2146,76 @@ def analyze(
 
 
 @app.command()
+def publish_sections() -> None:
+    """Backfill ticker sections for existing analyses from the source mirror."""
+    updated = _guarded(_with_refresh_lock(_run_publish_sections))
+    typer.echo(f"{updated} ticker sections updated")
+
+
+async def _run_publish_sections() -> int:
+    settings = get_settings()
+    lock = (
+        nullcontext()
+        if settings.runtime_context == "development"
+        else installation_source_lock(Path(settings.source_artifact_dir).resolve())
+    )
+    with lock:
+        engine = create_engine(settings)
+        try:
+            mongo = await init_database(settings)
+            try:
+                database = mongo[settings.mongo_db]
+                evidence = await MongoRefreshInputs(database).section_sources()
+                async with engine.begin() as connection:
+                    sessions = async_sessionmaker(
+                        connection,
+                        expire_on_commit=False,
+                        join_transaction_mode="create_savepoint",
+                    )
+                    return await _publish_sections(
+                        sessions,
+                        database,
+                        missing_only=evidence == SectionSourceCursor(None, None),
+                    )
+            finally:
+                await mongo.close()
+        finally:
+            await engine.dispose()
+
+
+async def _publish_sections(
+    sessions: async_sessionmaker[AsyncSession],
+    database: AsyncDatabase[dict[str, Any]],  # Unstructured source documents.
+    tickers: Sequence[str] | None = None,
+    *,
+    scope: SectionRefreshScope | None = None,
+    missing_only: bool = False,
+) -> int:
+    def dividend_source(analysis: TickerAnalysis) -> MongoCashEventReader:
+        return MongoCashEventReader(
+            database["raw_ingestions"],
+            registrant_resolver=lambda _ticker: analysis.cd_cvm,
+            validation_collection=database["ingestion_validations"],
+        )
+
+    def shareholder_source(analysis: TickerAnalysis) -> MongoShareholdingReader:
+        return MongoShareholdingReader(
+            database["raw_ingestions"],
+            registrant_resolver=lambda _ticker: analysis.cd_cvm,
+            validation_collection=database["ingestion_validations"],
+            published_at=analysis.computed_at,
+        )
+
+    return await PublishTickerSections(
+        SqlAlchemyAnalysisRepository(sessions),
+        dividend_source,
+        dividend_histories(sessions),
+        shareholder_source,
+        shareholder_positions(sessions),
+    ).execute(tickers, scope=scope, missing_only=missing_only)
+
+
+@app.command()
 def sync_fundamentals() -> None:
     """Sync pending financial disclosures and related CVM evidence into MongoDB."""
     raise typer.Exit(code=_guarded(_run_sync_fundamentals()))
@@ -2321,7 +2403,7 @@ async def _run_price_check(*, force: bool = False, fundamentals: bool = False) -
             if not locked:
                 return 0
             repository = SqlAlchemyAnalysisRepository(create_session_factory(engine))
-            if not await repository.has_latest():
+            if not await repository.has_analysis():
                 return 0
             refresh_status = SqlPriceRefreshRepository(create_session_factory(engine))
             check = CheckPricesUseCase(
@@ -2400,7 +2482,9 @@ async def _refresh_mirrored_prices(
         if previous is None:
             # Imported analysis already represents the installed archives. Phase 8's
             # standalone filing rows may still be waiting for their first publication.
-            previous = replace(await inputs.checkpoint(), raw_id=None)
+            previous = replace(
+                await inputs.checkpoint(), raw_id=None, section_sources=None
+            )
             await checkpoints.save(previous)
         return await refresh_incrementally(
             previous,
@@ -2409,7 +2493,9 @@ async def _refresh_mirrored_prices(
             checkpoint=inputs.checkpoint,
             changes=changes,
             has_unfinished_disclosures=inventory.has_unfinished_publication,
-            publish=partial(_publish_refresh, engine, status, previous),
+            publish=partial(
+                _publish_refresh, engine, status, previous, section_database=database
+            ),
         )
     finally:
         await mongo.close()
@@ -2421,6 +2507,8 @@ async def _publish_refresh(
     previous: RefreshCheckpoint,
     current: RefreshCheckpoint,
     scope: RefreshScope,
+    *,
+    section_database: AsyncDatabase[dict[str, Any]] | None = None,
 ) -> int:
     if current == previous and not scope.ingestion_errors:
         latest_status = await status.read()
@@ -2438,7 +2526,7 @@ async def _publish_refresh(
     async with engine.connect() as connection:
         async with connection.begin() as transaction:
             # Repository commits release savepoints. The outer transaction
-            # publishes histories and analysis views together after every check.
+            # publishes results together with their source checkpoint.
             sessions = async_sessionmaker(
                 connection,
                 expire_on_commit=False,
@@ -2447,6 +2535,7 @@ async def _publish_refresh(
             checkpoints = SqlRefreshCheckpoint(sessions)
             await checkpoints.defer_ui_revision()
             scope = replace(scope, retry_tickers=previous.retry_tickers)
+            published = False
             if (
                 scope.issuers
                 or scope.compare_prices
@@ -2465,12 +2554,30 @@ async def _publish_refresh(
                     await transaction.rollback()
                     return result
                 current_status = await status.read()
-                await checkpoints.save(
-                    replace(current, retry_tickers=current_status.retry_tickers),
-                    publish=bool(current_status.updated_count),
+                current = replace(current, retry_tickers=current_status.retry_tickers)
+                published = bool(current_status.updated_count)
+            sections = replace(
+                scope.sections,
+                issuers=scope.sections.issuers | scope.issuers,
+                tickers=scope.sections.tickers | scope.retry_tickers,
+            )
+            if section_database is not None and (
+                sections.backfill
+                or sections.issuers
+                or sections.tickers
+                or sections.b3_roots
+            ):
+                updated = await _publish_sections(
+                    sessions,
+                    section_database,
+                    scope=sections,
+                    missing_only=(
+                        sections.backfill
+                        and current.section_sources == SectionSourceCursor(None, None)
+                    ),
                 )
-            else:
-                await checkpoints.save(current)
+                published |= bool(updated)
+            await checkpoints.save(current, publish=published)
     return 0
 
 
@@ -3044,6 +3151,12 @@ async def _run_analyze(
             )
             return 0
         run = await use_case.execute(tickers, unavailable=unavailable)
+        if run.analyses:
+            await _publish_sections(
+                write_sessions or session_factory,
+                mongo[settings.mongo_db],
+                tuple({analysis.ticker for analysis in run.analyses}),
+            )
     finally:
         await mongo.close()
         await engine.dispose()

@@ -23,7 +23,7 @@ class ReadinessReader:
         self._mongo = mongo
 
     async def read(self) -> dict[str, str | bool]:
-        """A fresh, migrated installation is ready even before ingestion."""
+        """Check database connectivity, migrations, and the presence of analyses."""
         status: dict[str, str | bool] = {
             "ready": False,
             "mongo": "unavailable",

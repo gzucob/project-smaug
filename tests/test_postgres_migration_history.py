@@ -55,7 +55,7 @@ async def test_published_migrations_rebuild_and_remove_their_postgres_schema() -
     # published history whose downgrades still declare a schema change.
     revisions = list(
         ScriptDirectory.from_config(Config("alembic.ini")).iterate_revisions(
-            "0046", "base"
+            "0049", "base"
         )
     )
     engine = create_async_engine(os.environ["SMAUG_TEST_POSTGRES_URI"])
@@ -67,10 +67,20 @@ async def test_published_migrations_rebuild_and_remove_their_postgres_schema() -
                 revision.module.upgrade()
             tables = inspect(connection).get_table_names(schema=schema)
             assert {"ticker_analysis", "price_histories", "portfolio"} <= set(tables)
+            assert "ticker_sections" in tables
             assert (
                 connection.scalar(text("SELECT generation FROM ui_data_revision")) == 1
             )
             assert connection.scalar(text("SELECT count(*) FROM portfolio")) == 0
+            connection.execute(
+                text("""
+                    INSERT INTO ticker_sections (section, ticker, payload)
+                    VALUES ('dividends', 'TEST3', '{}')
+                """)
+            )
+            assert (
+                connection.scalar(text("SELECT generation FROM ui_data_revision")) == 2
+            )
             for revision in revisions:
                 revision.module.downgrade()
         assert inspect(connection).get_table_names(schema=schema) == []

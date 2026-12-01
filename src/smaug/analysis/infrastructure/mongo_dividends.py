@@ -8,6 +8,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Protocol
 
 from smaug.analysis.domain.dividends import CashEvent
+from smaug.analysis.domain.ticker_sections import DividendHistorySource, DividendPayment
 from smaug.analysis.infrastructure.mirror import mirror_filter, no_registrant
 from smaug.analysis.infrastructure.read_cache import AsyncReadCache
 from smaug.portfolio.domain.company import RegistrantResolver
@@ -17,6 +18,7 @@ from smaug.shared.logging import get_logger
 logger = get_logger(__name__)
 
 CASH_DIVIDEND_B3_MODULE = "CASH_DIVIDEND_B3"
+CASH_BATCH_PREFIX = "GetListedCashDividends:"
 LISTING_B3_MODULE = "LISTING_B3"
 
 # B3 files a payment once per class at rates that differ, so a plain ticker reads
@@ -90,13 +92,44 @@ class MongoCashEventReader:
             lambda: self._read_cash_events_for_class(ticker, share_class=share_class),
         )
 
+    async def history_for_class(
+        self, ticker: str, *, share_class: str
+    ) -> tuple[tuple[DividendPayment, ...] | None, DividendHistorySource]:
+        """Prepare the published history and record the Mongo evidence it used."""
+        report = await self._latest_validation(ticker)
+        row_ids: dict[tuple[str, str, str, str, str], str] = {}
+        events = await self._read_class(ticker, share_class, report, row_ids)
+        ordered = sorted(events or (), key=lambda event: event.effective, reverse=True)
+        listing = await self._latest_listing_payload(ticker) if ordered else None
+        dates = _payment_schedule(ticker, ordered, listing)
+        source = DividendHistorySource(
+            tuple(sorted(row_ids.values())), _record_id(listing), _record_id(report)
+        )
+        return (
+            None
+            if events is None
+            else tuple(
+                DividendPayment(event, schedule)
+                for event, schedule in zip(ordered, dates, strict=True)
+            ),
+            source,
+        )
+
     async def _read_cash_events_for_class(
         self, ticker: str, *, share_class: str
     ) -> tuple[CashEvent, ...] | None:
-        # A quarantined or partially rejected latest batch must hide any mirror
-        # rows from analysis. Returning an older/subset history would make a
-        # source-validation failure look like a valid distribution history.
-        if not await self._batch_is_usable(ticker):
+        report = await self._latest_validation(ticker)
+        return await self._read_class(ticker, share_class, report)
+
+    async def _read_class(
+        self,
+        ticker: str,
+        share_class: str,
+        report: Mapping[str, object] | None,
+        row_ids: dict[tuple[str, str, str, str, str], str] | None = None,
+    ) -> tuple[CashEvent, ...] | None:
+        # A quarantined or partially rejected batch is not a partial history.
+        if not _batch_is_usable(report):
             return None
         cursor = self._collection.find(
             mirror_filter(
@@ -130,6 +163,8 @@ class MongoCashEventReader:
             ):
                 continue
             key = _cash_event_identity(payload, prior, value, quoted)
+            if row_ids is not None and (row_id := _record_id(document)):
+                row_ids[key] = row_id
             seen[key] = CashEvent(
                 # ``lastDatePriorEx`` is the last session that still carried the
                 # right, so the price goes ex the day after — the same cut the
@@ -145,45 +180,15 @@ class MongoCashEventReader:
                 share_class=share_class,
             )
         if not mirrored:
-            return () if await self._confirmed_empty(ticker) else None
+            return () if _confirmed_empty(report) else None
         return tuple(sorted(seen.values(), key=lambda event: event.effective))
 
     async def payment_dates(
         self, ticker: str, events: Sequence[CashEvent]
     ) -> tuple[tuple[date, ...], ...]:
-        """Match B3's recent payment schedule to events by security ISIN.
-
-        The paginated cash-history endpoint has no payment date. B3's listing
-        supplement carries a shorter schedule, which is safe to join only when
-        its exact security code resolves to one ISIN and the event's class,
-        cum-right date, type, and per-share rate all match.
-        """
-        if not events:
-            return ()
-
-        listing = await self._latest_listing_payload(ticker)
-        if listing is None:
-            return tuple(() for _ in events)
-        payload = listing.get("payload")
-        if not isinstance(payload, Mapping):
-            return tuple(() for _ in events)
-        detail = payload.get("detail")
-        supplement = payload.get("supplement")
-        if not isinstance(detail, Mapping) or not isinstance(supplement, Mapping):
-            return tuple(() for _ in events)
-
-        isins = _listing_isins(ticker, detail, supplement)
-        if len(isins) != 1:
-            return tuple(() for _ in events)
-        cash_dividends = supplement.get("cashDividends")
-        if not isinstance(cash_dividends, list):
-            return tuple(() for _ in events)
-
-        rows = [item for item in cash_dividends if isinstance(item, Mapping)]
-        security_isin = next(iter(isins))
-        return tuple(
-            _matching_payment_dates(event, rows, security_isin) for event in events
-        )
+        """Match the listing schedule to the supplied events."""
+        listing = await self._latest_listing_payload(ticker) if events else None
+        return _payment_schedule(ticker, events, listing)
 
     async def _latest_listing_payload(self, ticker: str) -> Mapping[str, object] | None:
         cursor = self._collection.find(
@@ -205,35 +210,6 @@ class MongoCashEventReader:
                 latest_at = fetched_at
         return latest
 
-    async def _confirmed_empty(self, ticker: str) -> bool:
-        """Whether B3 coverage succeeded and returned zero rows for the company."""
-        report = await self._latest_validation(ticker)
-        if report is None or report.get("status") != "accepted":
-            return False
-        observations = report.get("observations")
-        return (
-            isinstance(observations, Mapping)
-            and observations.get("coverage_established") is True
-            and observations.get("rows") == 0
-        )
-
-    async def _batch_is_usable(self, ticker: str) -> bool:
-        """Fail closed when the latest source validation did not admit the batch."""
-        report = await self._latest_validation(ticker)
-        if report is None:
-            # Legacy mirror rows predate durable validation reports. Keep them
-            # readable until a new source run supplies an explicit decision.
-            return True
-        if report.get("status") != "accepted":
-            return False
-        observations = report.get("observations")
-        if not isinstance(observations, Mapping):
-            return False
-        if observations.get("coverage_established") is False:
-            return False
-        rejected = observations.get("rejected")
-        return not isinstance(rejected, int) or rejected == 0
-
     async def _latest_validation(self, ticker: str) -> Mapping[str, object] | None:
         """Read the newest validation decision for this ticker's B3 root."""
         if self._validations is None:
@@ -243,10 +219,83 @@ class MongoCashEventReader:
             {
                 "source": "b3",
                 "module": CASH_DIVIDEND_B3_MODULE,
-                "batch": f"GetListedCashDividends:{root}",
+                "batch": f"{CASH_BATCH_PREFIX}{root}",
             },
             sort=[("recorded_at", -1)],
         )
+
+
+def _record_id(record: Mapping[str, object] | None) -> str | None:
+    value = record.get("_id") if record is not None else None
+    return str(value) if value is not None else None
+
+
+def _payment_schedule(
+    ticker: str,
+    events: Sequence[CashEvent],
+    listing: Mapping[str, object] | None,
+) -> tuple[tuple[date, ...], ...]:
+    """Match B3's recent payment schedule to events by security ISIN.
+
+    The paginated cash-history endpoint has no payment date. B3's listing
+    supplement carries a shorter schedule, which is safe to join only when
+    its exact security code resolves to one ISIN and the event's class,
+    cum-right date, type, and per-share rate all match.
+    """
+    if not events:
+        return ()
+
+    if listing is None:
+        return tuple(() for _ in events)
+    payload = listing.get("payload")
+    if not isinstance(payload, Mapping):
+        return tuple(() for _ in events)
+    detail = payload.get("detail")
+    supplement = payload.get("supplement")
+    if not isinstance(detail, Mapping) or not isinstance(supplement, Mapping):
+        return tuple(() for _ in events)
+
+    isins = _listing_isins(ticker, detail, supplement)
+    if len(isins) != 1:
+        return tuple(() for _ in events)
+    cash_dividends = supplement.get("cashDividends")
+    if not isinstance(cash_dividends, list):
+        return tuple(() for _ in events)
+
+    rows = [item for item in cash_dividends if isinstance(item, Mapping)]
+    security_isin = next(iter(isins))
+    return tuple(
+        _matching_payment_dates(event, rows, security_isin) for event in events
+    )
+
+
+def _confirmed_empty(report: Mapping[str, object] | None) -> bool:
+    """Whether B3 coverage succeeded and returned zero rows for the company."""
+    if report is None or report.get("status") != "accepted":
+        return False
+    observations = report.get("observations")
+    return (
+        isinstance(observations, Mapping)
+        and observations.get("coverage_established") is True
+        and observations.get("rows") == 0
+    )
+
+
+def _batch_is_usable(report: Mapping[str, object] | None) -> bool:
+    """Fail closed when the latest source validation did not admit the batch."""
+    if report is None:
+        # Legacy mirror rows predate durable validation reports. Keep them
+        # readable until a new source run supplies an explicit decision.
+        return True
+    if report.get("status") != "accepted":
+        return False
+    observations = report.get("observations")
+    if not isinstance(observations, Mapping):
+        return False
+    if observations.get("coverage_established") is False:
+        return False
+    rejected = observations.get("rejected")
+    return not isinstance(rejected, int) or rejected == 0
 
 
 def _text(value: object) -> str:

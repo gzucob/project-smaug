@@ -24,11 +24,22 @@ from sqlalchemy import (
     Text,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
 class Base(DeclarativeBase):
     """Declarative base for the analysis schema."""
+
+
+class TickerSectionRow(Base):
+    """The current published result and evidence for one ticker section."""
+
+    __tablename__ = "ticker_sections"
+
+    section: Mapped[str] = mapped_column(String(24), primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(12), primary_key=True)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB)
 
 
 class TickerAnalysisRow(Base):
@@ -268,6 +279,7 @@ class RefreshCheckpointRow(Base):
     """The MongoDB inputs represented by the last committed background update."""
 
     __tablename__ = "refresh_checkpoint"
+    section_sources: Mapped[dict[str, str | None] | None] = mapped_column(JSON)
     __table_args__ = (
         CheckConstraint("id = 1", name="ck_refresh_checkpoint_singleton"),
     )

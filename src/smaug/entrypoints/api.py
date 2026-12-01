@@ -61,19 +61,20 @@ from smaug.analysis.domain.indicators import (
 from smaug.analysis.domain.outcomes import AnalysisStatus, NoAnalysisReason
 from smaug.analysis.domain.price_history import PriceHistory
 from smaug.analysis.domain.price_refresh import RefreshIssueReason
+from smaug.analysis.domain.ticker_sections import DividendHistory, ShareholdingSection
 from smaug.analysis.infrastructure.formulas import formula_references
-from smaug.analysis.infrastructure.mongo_dividends import MongoCashEventReader
-from smaug.analysis.infrastructure.mongo_shareholding import MongoShareholdingReader
 from smaug.analysis.infrastructure.sql_price_history import SqlPriceHistoryRepository
 from smaug.analysis.infrastructure.sql_price_refresh import SqlPriceRefreshRepository
 from smaug.analysis.infrastructure.sql_repository import SqlAlchemyAnalysisRepository
 from smaug.analysis.infrastructure.sql_summary import SqlAnalysisSummaryReader
+from smaug.analysis.infrastructure.sql_ticker_sections import (
+    dividend_histories,
+    shareholder_positions,
+)
 from smaug.portfolio.application.manage_portfolio import ManagePortfolioUseCase
 from smaug.portfolio.domain.entities import PortfolioTicker
 from smaug.portfolio.domain.share_classes import (
-    EconomicRightsStatus,
     ShareClassMapping,
-    ShareClassMappingStatus,
 )
 from smaug.portfolio.infrastructure.sql_repository import SqlAlchemyPortfolioRepository
 from smaug.shared.build import application_commit
@@ -87,19 +88,19 @@ from smaug.shared.ui_revision import UiRevisionReader
 _settings = get_settings()
 _session_factory = create_session_factory(create_engine(_settings))
 _repository = SqlAlchemyAnalysisRepository(_session_factory)
+_dividends = dividend_histories(_session_factory)
+_shareholders = shareholder_positions(_session_factory)
 _summaries = ReadAnalysisSummariesUseCase(SqlAnalysisSummaryReader(_session_factory))
 _price_history = ReadPriceHistoryUseCase(SqlPriceHistoryRepository(_session_factory))
 _portfolio = ManagePortfolioUseCase(SqlAlchemyPortfolioRepository(_session_factory))
+_ui_revision = UiRevisionReader(_session_factory)
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Open the raw mirror for read-only history and filing requests."""
+    """Open the MongoDB connection for readiness and scheduled CLI updates."""
     client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(_settings.mongo_uri)
     _app.state.mongo_database = client[_settings.mongo_db]
-    _app.state.ui_revision = UiRevisionReader(
-        _session_factory, _app.state.mongo_database
-    )
 
     async def start_updates_when_ready() -> None:
         reader = ReadinessReader(_session_factory, _app.state.mongo_database)
@@ -977,8 +978,8 @@ class DataRevisionResponse(BaseModel):
 
 
 @app.get("/data/revision", response_model=DataRevisionResponse)
-async def get_data_revision(request: Request) -> DataRevisionResponse:
-    return DataRevisionResponse(revision=await request.app.state.ui_revision.latest())
+async def get_data_revision() -> DataRevisionResponse:
+    return DataRevisionResponse(revision=await _ui_revision.latest())
 
 
 @app.get("/analysis/{ticker}", response_model=TickerViewsResponse)
@@ -1048,116 +1049,53 @@ class ShareholdingResponse(BaseModel):
     positions: list[ShareholderPositionResponse]
 
 
-def _b3_cash_share_class(analysis: TickerAnalysis, ticker: str) -> str | None:
-    """Resolve the ticker's filed B3 class before reading its cash history."""
-    matches = [
-        mapping
-        for mapping in analysis.share_class_mappings
-        if mapping.symbol == ticker
-        or any(item.symbol == ticker for item in mapping.code_evidence)
-    ]
-    if matches:
-        if len(matches) != 1:
-            return None
-        mapping = matches[0]
-        if (
-            mapping.status is not ShareClassMappingStatus.RESOLVED
-            or mapping.economic_rights is not EconomicRightsStatus.RESOLVED
-        ):
-            return None
-        return (
-            mapping.per_share_class.value
-            if mapping.per_share_class is not None
-            else None
-        )
-
-    return None
-
-
-@app.get("/dividends/{ticker}/history", response_model=CashDividendHistoryResponse)
-async def get_dividend_history(
-    ticker: str, request: Request
+def _to_dividend_history_response(
+    ticker: str, history: DividendHistory
 ) -> CashDividendHistoryResponse:
-    """Read one share class's B3 cash events without calculating or persisting."""
-    symbol = ticker.strip().upper()
-    analysis = await _repository.latest(symbol)
-    if analysis is None:
-        history = await _repository.history(symbol)
-        analysis = history[-1] if history else None
-    if analysis is None:
-        raise HTTPException(status_code=404, detail=f"No analysis for {ticker}")
-
-    share_class = _b3_cash_share_class(analysis, symbol)
-    if share_class is None:
-        return CashDividendHistoryResponse(
-            ticker=symbol,
-            coverage="unresolved",
-            reason="unresolved_share_class",
-            events=[],
-        )
-
-    database = request.app.state.mongo_database
-    reader = MongoCashEventReader(
-        database["raw_ingestions"],
-        registrant_resolver=lambda _ticker: analysis.cd_cvm,
-        validation_collection=database["ingestion_validations"],
-    )
-    events = await reader.cash_events_for_class(symbol, share_class=share_class)
-    if events is None:
-        return CashDividendHistoryResponse(
-            ticker=symbol,
-            coverage="unavailable",
-            reason="cash_distribution_coverage_unavailable",
-            events=[],
-        )
-
-    ordered = tuple(sorted(events, key=lambda item: item.effective, reverse=True))
-    payment_dates = await reader.payment_dates(symbol, ordered)
+    share_class = history.share_class
     return CashDividendHistoryResponse(
-        ticker=symbol,
-        coverage="available" if ordered else "empty",
-        reason=None,
+        ticker=ticker,
+        coverage=history.coverage,
+        reason=history.reason,
         events=[
             CashDividendEventResponse(
-                event_type=event.event_type,
-                share_class=event.share_class or share_class,
-                effective_date=event.effective,
-                last_with_right=event.last_with_right,
-                approval_date=event.approval_date,
-                amount_per_share=event.amount_per_share,
-                payment_dates=list(payment_dates[index]),
+                event_type=item.event.event_type,
+                share_class=item.event.share_class or share_class,
+                effective_date=item.event.effective,
+                last_with_right=item.event.last_with_right,
+                approval_date=item.event.approval_date,
+                amount_per_share=item.event.amount_per_share,
+                payment_dates=list(item.payment_dates),
             )
-            for index, event in enumerate(ordered)
+            for item in history.payments
+            if share_class is not None
         ],
     )
 
 
-@app.get("/shareholders/{ticker}/position", response_model=ShareholdingResponse)
-async def get_shareholding_position(
-    ticker: str, request: Request
-) -> ShareholdingResponse:
-    """Read direct positions from the latest mirrored CVM FRE filing."""
+@app.get("/dividends/{ticker}/history", response_model=CashDividendHistoryResponse)
+async def get_dividend_history(ticker: str) -> CashDividendHistoryResponse:
+    """Read the dividend history published by the CLI."""
     symbol = ticker.strip().upper()
-    analysis = await _repository.latest(symbol)
-    if analysis is None:
-        history = await _repository.history(symbol)
-        analysis = history[-1] if history else None
-    if analysis is None:
-        raise HTTPException(status_code=404, detail=f"No analysis for {ticker}")
+    history = await _dividends.get(symbol)
+    if history is None:
+        if not await _repository.section_analyses((symbol,)):
+            raise HTTPException(status_code=404, detail=f"No analysis for {ticker}")
+        history = DividendHistory(
+            "unavailable", "cash_distribution_coverage_unavailable"
+        )
+    return _to_dividend_history_response(symbol, history)
 
-    database = request.app.state.mongo_database
-    reader = MongoShareholdingReader(
-        database["raw_ingestions"],
-        registrant_resolver=lambda _ticker: analysis.cd_cvm,
-        validation_collection=database["ingestion_validations"],
-        published_at=analysis.computed_at,
-    )
-    snapshot = await reader.latest(symbol)
+
+def _to_shareholding_response(
+    ticker: str, section: ShareholdingSection
+) -> ShareholdingResponse:
+    snapshot = section.snapshot
     if snapshot is None:
         return ShareholdingResponse(
-            ticker=symbol,
-            coverage="unavailable",
-            reason="position_filing_missing_or_invalid",
+            ticker=ticker,
+            coverage=section.coverage,
+            reason=section.reason,
             reference_date=None,
             version=None,
             archive_year=None,
@@ -1165,9 +1103,9 @@ async def get_shareholding_position(
         )
 
     return ShareholdingResponse(
-        ticker=symbol,
-        coverage="available",
-        reason=None,
+        ticker=ticker,
+        coverage=section.coverage,
+        reason=section.reason,
         reference_date=snapshot.reference_date,
         version=snapshot.version,
         archive_year=snapshot.archive_year,
@@ -1195,6 +1133,20 @@ async def get_shareholding_position(
             for position in snapshot.direct_positions
         ],
     )
+
+
+@app.get("/shareholders/{ticker}/position", response_model=ShareholdingResponse)
+async def get_shareholding_position(ticker: str) -> ShareholdingResponse:
+    """Read the CVM shareholder position published by the CLI."""
+    symbol = ticker.strip().upper()
+    section = await _shareholders.get(symbol)
+    if section is None:
+        if not await _repository.section_analyses((symbol,)):
+            raise HTTPException(status_code=404, detail=f"No analysis for {ticker}")
+        section = ShareholdingSection(
+            "unavailable", "position_filing_missing_or_invalid"
+        )
+    return _to_shareholding_response(symbol, section)
 
 
 class HistoricalCloseResponse(BaseModel):

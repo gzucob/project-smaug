@@ -13,12 +13,14 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
 from beanie import init_beanie
 from pymongo import AsyncMongoClient
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from smaug.analysis.domain.entities import TickerAnalysis
 from smaug.analysis.infrastructure.b3_prices import CotahistArchive, _reduce
@@ -509,10 +511,20 @@ async def run_composed_analysis(
     monkeypatch.setattr(module, "get_settings", lambda: settings)
     monkeypatch.setattr(module, "init_database", init)
     monkeypatch.setattr(module, "create_engine", lambda _: engine or Engine())
-    monkeypatch.setattr(module, "create_session_factory", lambda _: None)
+    if engine is None:
+        monkeypatch.setattr(module, "create_session_factory", lambda _: None)
+        publish = AsyncMock(return_value=0)
+        monkeypatch.setattr(module, "_publish_sections", publish)
+    else:
+        monkeypatch.setattr(
+            module, "create_session_factory", lambda _: async_sessionmaker(engine)
+        )
     monkeypatch.setattr(module, "SqlAlchemyAnalysisRepository", lambda _: store)
     result = await module._run_analyze((), whole_exchange=True)
     assert result == 0
+    if engine is None:
+        publish.assert_awaited_once()
+        assert set(publish.await_args.args[2]) == {a.ticker for a in store.saved}
     return store
 
 
@@ -553,7 +565,7 @@ async def test_composed_offline_analysis_persists_and_reads_real_databases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from sqlalchemy import text
-    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.ext.asyncio import create_async_engine
 
     from smaug.analysis.infrastructure.sql_repository import (
         SqlAlchemyAnalysisRepository,
@@ -574,6 +586,11 @@ async def test_composed_offline_analysis_persists_and_reads_real_databases(
     persisted = SqlAlchemyAnalysisRepository(sessions)
 
     class RecordingDatabase(RecordingAnalysisRepository):
+        async def section_analyses(
+            self, tickers: Sequence[str] | None
+        ) -> list[TickerAnalysis]:
+            return await persisted.section_analyses(tickers)
+
         async def save(self, analysis: Any) -> None:
             await persisted.save(analysis)
             await super().save(analysis)

@@ -7,10 +7,35 @@ from smaug.analysis.domain.price_refresh import PriceRefreshIssue
 
 
 @dataclass(frozen=True)
+class SectionSourceCursor:
+    raw_id: str | None
+    validation_id: str | None
+
+
+@dataclass(frozen=True)
 class RefreshCheckpoint:
     raw_id: str | None
     archives: Mapping[str, str]
     retry_tickers: frozenset[str] = frozenset()
+    section_sources: SectionSourceCursor | None = None
+
+
+@dataclass(frozen=True)
+class SectionRefreshScope:
+    """Select the tickers affected by new section evidence."""
+
+    issuers: frozenset[str] = frozenset()
+    tickers: frozenset[str] = frozenset()
+    b3_roots: frozenset[str] = frozenset()
+    backfill: bool = False
+
+    def includes(self, ticker: str, cd_cvm: str | None) -> bool:
+        return (
+            self.backfill
+            or cd_cvm in self.issuers
+            or ticker in self.tickers
+            or ticker[:4] in self.b3_roots
+        )
 
 
 @dataclass(frozen=True)
@@ -23,6 +48,7 @@ class RefreshScope:
     previously_unscoped_price_rejection: bool = False
     retry_tickers: frozenset[str] = frozenset()
     ingestion_errors: Mapping[str, str] = field(default_factory=dict)
+    sections: SectionRefreshScope = SectionRefreshScope()
 
     @property
     def price_issues(self) -> tuple[PriceRefreshIssue, ...]:

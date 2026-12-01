@@ -186,6 +186,18 @@ def verify(
             assert request(api, "/analysis/PETR4")
             assert request(api, "/portfolio") == []
             assert request(api, "/data/revision")["revision"]
+            dividends = request(api, "/dividends/PETR4/history")
+            shareholders = request(api, "/shareholders/PETR4/position")
+            assert dividends["ticker"] == shareholders["ticker"] == "PETR4"
+            assert dividends["coverage"] in {
+                "available",
+                "empty",
+                "unavailable",
+                "unresolved",
+            }
+            assert shareholders["coverage"] in {"available", "unavailable"}
+            assert isinstance(dividends["events"], list)
+            assert isinstance(shareholders["positions"], list)
             if edition == "full":
                 with urllib.request.urlopen(
                     f"http://127.0.0.1:{web}/ticker/PETR4", timeout=60
