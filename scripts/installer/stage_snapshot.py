@@ -17,7 +17,7 @@ def unpack(archive: Path, destination: Path) -> None:
         if len(entries) != len(NAMES) or {entry.filename for entry in entries} != NAMES:
             raise ValueError("Expected exactly the three certified snapshot files")
         if sum(entry.file_size for entry in entries) >= 2**31:
-            raise ValueError("Snapshot ZIP exceeds the native asset budget")
+            raise ValueError("Snapshot ZIP exceeds the handoff size limit")
         if source.getinfo("manifest.json").file_size >= 2**20:
             raise ValueError("Snapshot manifest exceeds the installer limit")
         destination.mkdir()

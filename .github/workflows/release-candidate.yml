@@ -149,6 +149,22 @@ jobs:
           echo "backend=$BACKEND_IMAGE" >> "$GITHUB_OUTPUT"
           echo "frontend=$FRONTEND_IMAGE" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Stage the paired MongoDB release asset
+        run: |
+          output=dist/mongo-snapshot
+          mkdir -p "$output"
+          name=smaug-mongo.archive.xz
+          mv "$RUNNER_TEMP/prepared/mongo.archive.xz" "$output/$name"
+          digest=$(jq -er '.payloads[] | select(.name == "mongo.archive.xz") | .sha256' "$RUNNER_TEMP/prepared/manifest.json")
+          printf '%s  %s\n' "$digest" "$name" > "$output/$name.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-mongo-snapshot
+          path: dist/mongo-snapshot/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@v4
         with:
           name: installer-runtime

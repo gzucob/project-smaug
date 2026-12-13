@@ -211,8 +211,11 @@ def pack_payload(path: Path, bundle: Path, snapshot: Path) -> None:
             for entry in sorted(bundle.iterdir()):
                 archive.write(entry, entry.name)
             archive.write(snapshot / "manifest.json", "snapshot-manifest.json")
-            for name in ("mongo.archive.xz", "postgres.dump"):
-                archive.write(snapshot / name, name, compress_type=zipfile.ZIP_STORED)
+            archive.write(
+                snapshot / "postgres.dump",
+                "postgres.dump",
+                compress_type=zipfile.ZIP_STORED,
+            )
         stream.write(PREPARED_FOOTER)
     check_native_size(path)
 

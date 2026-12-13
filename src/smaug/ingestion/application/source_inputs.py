@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import replace
+from time import perf_counter
 from typing import Literal
 
 from smaug.ingestion.domain.source_inputs import (
@@ -26,6 +27,7 @@ class MirrorSourceInputs:
         expected: tuple[str, int] | None = None,
         previous_sessions: Callable[[], Awaitable[set[str]]] | None = None,
     ) -> bool:
+        started = perf_counter()
         try:
             archive = await reader.inspect()
             if expected is not None and (archive.dataset, archive.year) != expected:
@@ -60,6 +62,12 @@ class MirrorSourceInputs:
                     unscoped_price_rejection=unscoped,
                 )
             await self._repository.complete(archive, reader.member_counts())
+            logger.info(
+                "Mirrored %s %d in %.2fs",
+                archive.dataset,
+                archive.year,
+                perf_counter() - started,
+            )
             if rejected:
                 logger.warning(
                     "COTAHIST %d %s contains %d rejected rows (details in the mirror)",
@@ -126,12 +134,20 @@ class PrepareSourceInputsUseCase:
         self._acquirer = acquirer
         self._mirror = mirror
 
-    async def execute(self, *, fca_through: int, prices_through: int) -> None:
+    async def execute(
+        self,
+        *,
+        fca_through: int,
+        prices_through: int,
+        completed: frozenset[tuple[str, int]] = frozenset(),
+    ) -> None:
         datasets: tuple[tuple[Literal["FCA", "COTAHIST"], int, int], ...] = (
             ("FCA", 2010, fca_through),
             ("COTAHIST", 1986, prices_through),
         )
         for dataset, since, through in datasets:
             for year in range(since, through + 1):
+                if (dataset, year) in completed:
+                    continue
                 reader = await self._acquirer.acquire(dataset, year)
                 await self._mirror.execute(reader)

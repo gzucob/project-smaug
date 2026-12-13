@@ -75,6 +75,14 @@ class MongoRefreshInputs:
             str(validation["_id"]) if validation else None,
         )
 
+    async def initial_fundamental_issuers(self) -> frozenset[str]:
+        """Include filings written by historical ingestion outside financial-sync."""
+        codes = await self._raw.distinct(
+            "cvm_code",
+            {"source": "cvm", "http_status": 200},
+        )
+        return frozenset(str(code) for code in codes if code)
+
     async def changes(
         self, previous: RefreshCheckpoint, current: RefreshCheckpoint
     ) -> RefreshScope:

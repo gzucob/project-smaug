@@ -65,7 +65,7 @@ def test_staging_checks_total_uncompressed_budget_before_extracting(
     )
     monkeypatch.setattr(ZipFile, "infolist", lambda _: entries)
 
-    with pytest.raises(ValueError, match="exceeds the native asset budget"):
+    with pytest.raises(ValueError, match="exceeds the handoff size limit"):
         stage_snapshot.unpack(archive, destination)
 
     assert not destination.exists()

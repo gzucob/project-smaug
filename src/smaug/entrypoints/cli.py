@@ -212,6 +212,12 @@ from smaug.ingestion.infrastructure.cvm_tag_along import (
     CvmTagAlongSource,
 )
 from smaug.ingestion.infrastructure.disclosures import MongoDisclosureInventory
+from smaug.ingestion.infrastructure.mongo_snapshot import (
+    REBUILD_FILE,
+    restore_snapshot,
+    save_snapshot,
+    select_rebuild,
+)
 from smaug.ingestion.infrastructure.repositories import (
     BeanieIngestionFailureRepository,
     BeanieIngestionRunRepository,
@@ -875,25 +881,7 @@ def prepare(
 
 @_retained_sources
 async def _run_prepare(state_file: Path) -> int:
-    async with httpx.AsyncClient(timeout=60.0) as http:
-        batches = preparation_batches(await CvmArchiveCatalog(http).discover())
-    steps = [
-        PreparationStep(
-            batch.key,
-            partial(
-                _run_ingest,
-                (),
-                document=batch.dataset if batch.dataset in {"DFP", "ITR"} else "DFP",
-                years=(batch.year,),
-                whole_exchange=True,
-                ticker_scope=TickerScope.ALL,
-                modules=batch.modules,
-                reused_root_recovery=batch.dataset == "B3",
-                allow_quarantined=batch.dataset == "B3",
-            ),
-        )
-        for batch in batches
-    ]
+    steps = await _source_preparation_steps()
     steps.insert(0, PreparationStep("source-inputs", _run_prepare_source_inputs))
     steps.extend(
         (
@@ -916,11 +904,91 @@ async def _run_prepare(state_file: Path) -> int:
     )
 
 
+async def _source_preparation_steps() -> list[PreparationStep]:
+    async with httpx.AsyncClient(timeout=60.0) as http:
+        batches = preparation_batches(await CvmArchiveCatalog(http).discover())
+    return [
+        PreparationStep(
+            batch.key,
+            partial(
+                _run_ingest,
+                (),
+                document=batch.dataset if batch.dataset in {"DFP", "ITR"} else "DFP",
+                years=(batch.year,),
+                whole_exchange=True,
+                ticker_scope=TickerScope.ALL,
+                modules=batch.modules,
+                reused_root_recovery=batch.dataset == "B3",
+                allow_quarantined=batch.dataset == "B3",
+            ),
+        )
+        for batch in batches
+    ]
+
+
+@app.command("init-mirror")
+def init_mirror(
+    snapshot: bool = typer.Option(
+        False, "--snapshot", help="Read seed metadata on stdin."
+    ),
+) -> None:
+    """Create the local MongoDB collections and indexes without downloading data."""
+    _guarded(_init_mirror(snapshot=snapshot))
+
+
+async def _init_mirror(*, snapshot: bool = False) -> None:
+    settings = get_settings()
+    if snapshot:
+        save_snapshot(
+            Path(settings.source_artifact_dir), sys.stdin.buffer.read(1024 * 1024)
+        )
+    client = await init_database(settings)
+    await client.close()
+
+
+async def _bootstrap_update_mirror(settings: Settings) -> int:
+    steps = await _source_preparation_steps()
+    steps.insert(
+        0,
+        PreparationStep(
+            "source-inputs", partial(_run_prepare_source_inputs, resume=True)
+        ),
+    )
+    logger = logging.getLogger(__name__)
+    calls = logging.getLogger("smaug.ingestion.application.ingest")
+    previous_level = calls.level
+    # The worker reports progress and archive summaries for thousands of calls.
+    calls.setLevel(logging.WARNING)
+    started = perf_counter()
+    try:
+        result = await prepare_data(
+            steps,
+            state_file=Path(settings.source_artifact_dir) / "initial-mirror.json",
+            revision=f"initial-mirror-v1:fca-{settings.cvm_fca_year}",
+            progress=logger.info,
+        )
+    finally:
+        calls.setLevel(previous_level)
+    if result == 0:
+        logger.info(
+            "Initial source preparation finished in %.2fs", perf_counter() - started
+        )
+    return result
+
+
 @_retained_sources
-async def _run_prepare_source_inputs() -> int:
+async def _run_prepare_source_inputs(*, resume: bool = False) -> int:
     settings = _ingestion_settings()
     client = await init_database(settings)
     try:
+        database = client[settings.mongo_db]
+        existing = (
+            await MongoSourceInputs(
+                database["source_input_archives"], database["source_input_rows"]
+            ).pin()
+            if resume
+            else {}
+        )
         async with httpx.AsyncClient(timeout=60.0) as http:
             store = _source_store(http, settings)
             use_case = PrepareSourceInputsUseCase(
@@ -934,6 +1002,7 @@ async def _run_prepare_source_inputs() -> int:
             await use_case.execute(
                 fca_through=settings.cvm_fca_year,
                 prices_through=max(settings.cvm_fca_year, date.today().year),
+                completed=frozenset(existing),
             )
         return 0
     finally:
@@ -2390,16 +2459,29 @@ def sync_updates(
     force: bool = typer.Option(
         False, "--force", help="Check now despite the interval."
     ),
+    rebuild_mirror: bool = typer.Option(
+        False, "--rebuild-mirror", help="Rebuild a pending mirror from CVM/B3."
+    ),
 ) -> None:
     """Synchronize public sources and publish affected analyses and price histories."""
-    raise typer.Exit(code=_guarded(_run_price_check(force=force, fundamentals=True)))
+    raise typer.Exit(
+        code=_guarded(
+            _run_price_check(
+                force=force or rebuild_mirror,
+                fundamentals=True,
+                rebuild_mirror=rebuild_mirror,
+            )
+        )
+    )
 
 
-async def _run_price_check(*, force: bool = False, fundamentals: bool = False) -> int:
+async def _run_price_check(
+    *, force: bool = False, fundamentals: bool = False, rebuild_mirror: bool = False
+) -> int:
     settings = get_settings()
     engine = create_engine(settings)
     try:
-        async with price_refresh_lock(engine) as locked:
+        async with price_refresh_lock(engine, wait=rebuild_mirror) as locked:
             if not locked:
                 return 0
             repository = SqlAlchemyAnalysisRepository(create_session_factory(engine))
@@ -2413,6 +2495,7 @@ async def _run_price_check(*, force: bool = False, fundamentals: bool = False) -
                     engine,
                     refresh_status,
                     fundamentals=fundamentals,
+                    rebuild_mirror=rebuild_mirror,
                 ),
                 timedelta(seconds=settings.price_refresh_interval_seconds),
             )
@@ -2422,10 +2505,16 @@ async def _run_price_check(*, force: bool = False, fundamentals: bool = False) -
 
 
 async def _refresh_with_source_lock(
-    engine: AsyncEngine, status: PriceRefreshStatusRepository, *, fundamentals: bool
+    engine: AsyncEngine,
+    status: PriceRefreshStatusRepository,
+    *,
+    fundamentals: bool,
+    rebuild_mirror: bool = False,
 ) -> int:
     settings = get_settings()
     if settings.runtime_context == "development":
+        if rebuild_mirror:
+            raise SourceError("Use smaug prepare to rebuild a development mirror")
         return await _refresh_mirrored_prices(engine, status, fundamentals=fundamentals)
     with installation_source_lock(Path(settings.source_artifact_dir).resolve()) as lock:
         # The refresh steps borrow this lock so a separate ingestion command
@@ -2433,7 +2522,7 @@ async def _refresh_with_source_lock(
         token = _source_workspace_lock.set(lock)
         try:
             return await _refresh_mirrored_prices(
-                engine, status, fundamentals=fundamentals
+                engine, status, fundamentals=fundamentals, rebuild_mirror=rebuild_mirror
             )
         finally:
             _source_workspace_lock.reset(token)
@@ -2444,6 +2533,7 @@ async def _refresh_mirrored_prices(
     status: PriceRefreshStatusRepository,
     *,
     fundamentals: bool = False,
+    rebuild_mirror: bool = False,
 ) -> int:
     settings = get_settings()
     mongo = await init_database(settings)
@@ -2453,12 +2543,15 @@ async def _refresh_mirrored_prices(
         database["raw_ingestions"], database["financial_disclosure_status"]
     )
     checkpoints = SqlRefreshCheckpoint(create_session_factory(engine))
+    rebuilt_issuers: frozenset[str] = frozenset()
 
     async def changes(
         previous: RefreshCheckpoint, current: RefreshCheckpoint
     ) -> RefreshScope:
+        scope = await inputs.changes(previous, current)
         return replace(
-            await inputs.changes(previous, current),
+            scope,
+            issuers=scope.issuers | rebuilt_issuers,
             ingestion_errors=await inventory.issuer_errors(),
         )
 
@@ -2486,8 +2579,44 @@ async def _refresh_mirrored_prices(
                 await inputs.checkpoint(), raw_id=None, section_sources=None
             )
             await checkpoints.save(previous)
+        initializing = (
+            settings.runtime_context == "installation" and not previous.archives
+        )
+        workspace = Path(settings.source_artifact_dir)
+        if rebuild_mirror:
+            if not initializing:
+                raise SourceError("Use smaug prepare to rebuild an existing mirror")
+            await select_rebuild(workspace, database)
+        if initializing:
+            # The empty checkpoint survives interruption. Do not run a price-only
+            # publication over a mirror that has yet to acquire accounting evidence.
+            if not fundamentals:
+                raise SourceError("run sync-updates to initialize the source mirror")
+            if (workspace / REBUILD_FILE).exists():
+                result = await _bootstrap_update_mirror(settings)
+                if result:
+                    return result
+                rebuilt_issuers = await inputs.initial_fundamental_issuers()
+            else:
+                try:
+                    await restore_snapshot(
+                        workspace,
+                        database,
+                        settings.mongo_uri,
+                        workspace_lock=_source_workspace_lock.get(),
+                    )
+                except Exception as exc:
+                    raise SourceError(
+                        "Paired MongoDB snapshot unavailable; the worker will retry. "
+                        "To rebuild from CVM/B3, run sync-updates --rebuild-mirror."
+                    ) from exc
+                # The installed SQL snapshot already represents these exact
+                # inputs. Compare network updates against the restored baseline.
+                previous = await inputs.checkpoint()
+                await checkpoints.save(previous)
         return await refresh_incrementally(
             previous,
+            require_all_sources=initializing,
             sync_prices=sync_prices,
             sync_fundamentals=_run_sync_fundamentals if fundamentals else None,
             checkpoint=inputs.checkpoint,

@@ -1,4 +1,5 @@
 FROM ghcr.io/astral-sh/uv:0.12.2 AS uv
+FROM mongo:8.0@sha256:4a4ab5d4834207389e0d7270fac988e21ffedccecba77991a552f755df229907 AS mongo-tools
 FROM python:3.13-slim-bookworm AS builder
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
@@ -15,6 +16,11 @@ ENV PATH="/app/.venv/bin:$PATH" \
     SMAUG_APPLICATION_COMMIT=$APPLICATION_COMMIT
 WORKDIR /app
 COPY --from=builder /app/.venv /app/.venv
+COPY --from=mongo-tools /usr/bin/mongorestore /usr/local/bin/mongorestore
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && rm -rf /var/lib/apt/lists/* \
+    && mongorestore --version
 COPY LICENSE alembic.ini ./
 COPY alembic ./alembic
 RUN mkdir -p /data/sources /data/cache/cvm /data/cache/b3

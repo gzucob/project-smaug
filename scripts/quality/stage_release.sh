@@ -71,7 +71,7 @@ else
   cat > "$stage/release-notes.md" <<EOF
 Native Smaug installers for Windows, Linux and macOS. Validated candidate: $tested.
 
-Open the graphical installer for your system: .exe on Windows, .dmg on macOS, or .deb on Ubuntu/Debian. Choose Full or Backend in the browser interface and click Install. Docker Desktop must be installed and running. The installer imports the bundled public CVM/B3 snapshot and downloads any missing Docker images.
+Open the graphical installer for your system: .exe on Windows, .dmg on macOS, or .deb on Ubuntu/Debian. Choose Full or Backend in the browser interface and click Install. Docker Desktop must be installed and running. The installer opens with bundled consolidated data and downloads any missing Docker images. The matching raw MongoDB snapshot is downloaded in the background.
 
 Use the installed Smaug shortcut to start, stop, update, or connect MCP without terminal commands. CLI commands remain available for automation.
 
@@ -112,6 +112,11 @@ for bundle in "smaug-backend-$VERSION" "smaug-full-$VERSION"; do
   done
 done
 upload_verified "$runtime"
+mongo="$stage/mongo"
+gh run download "$CANDIDATE_RUN" --name installer-mongo-snapshot --dir "$mongo"
+[[ -s "$mongo/smaug-mongo.archive.xz.sha256" ]]
+upload_verified "$mongo"
+rm -rf -- "$mongo"
 for system in linux windows darwin; do
   for arch in amd64 arm64; do
     native="$stage/$system-$arch"

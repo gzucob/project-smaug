@@ -364,10 +364,7 @@ func (m *Manager) compose(s State, input io.Reader, output io.Writer, args ...st
 			cmd.Env = append(cmd.Env, e)
 		}
 	}
-	// Prepared releases keep the pre-snapshot worker off until incremental
-	// updates use the MongoDB mirror and can start independently of first use.
-	autoRefresh := m.Config.AutoPriceRefresh && v.Snapshot == nil
-	cmd.Env = append(cmd.Env, "COMPOSE_DISABLE_ENV_FILE=1", "API_PORT="+strconv.Itoa(m.Config.APIPort), "WEB_PORT="+strconv.Itoa(m.Config.WebPort), "AUTO_PRICE_REFRESH="+strconv.FormatBool(autoRefresh), "PRICE_REFRESH_INTERVAL_SECONDS="+strconv.Itoa(m.Config.PriceRefreshInterval))
+	cmd.Env = append(cmd.Env, "COMPOSE_DISABLE_ENV_FILE=1", "API_PORT="+strconv.Itoa(m.Config.APIPort), "WEB_PORT="+strconv.Itoa(m.Config.WebPort), "AUTO_PRICE_REFRESH="+strconv.FormatBool(m.Config.AutoPriceRefresh), "PRICE_REFRESH_INTERVAL_SECONDS="+strconv.Itoa(m.Config.PriceRefreshInterval))
 	if m.Config.MongoImage != "" {
 		cmd.Env = append(cmd.Env, "SMAUG_MONGO_OPTIONS=--wiredTigerCacheSizeGB 1")
 	}

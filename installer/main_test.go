@@ -23,12 +23,27 @@ func TestDockerProcess(t *testing.T) {
 	args := strings.Join(os.Args, " ")
 	log, _ := os.OpenFile(os.Getenv("SMAUG_DOCKER_LOG"), os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0600)
 	fmt.Fprintln(log, args)
+	if strings.Contains(args, "verify-auto-refresh") {
+		fmt.Fprintln(log, "AUTO_PRICE_REFRESH="+os.Getenv("AUTO_PRICE_REFRESH"))
+	}
 	log.Close()
 	if failed := os.Getenv("SMAUG_DOCKER_FAIL"); failed != "" && strings.Contains(args, failed) {
 		os.Exit(7)
 	}
 	if strings.Contains(args, "smaug-mcp") || strings.HasSuffix(args, "-T mcp") {
 		io.Copy(os.Stdout, os.Stdin)
+	}
+	if strings.HasSuffix(args, "cli init-mirror --snapshot") {
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil || !json.Valid(data) {
+			os.Exit(8)
+		}
+		f, err := os.OpenFile(os.Getenv("SMAUG_DOCKER_LOG"), os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			os.Exit(8)
+		}
+		fmt.Fprintln(f, string(data))
+		f.Close()
 	}
 	if strings.Contains(args, "pg_dump") {
 		fmt.Print("binary-sql-backup")
@@ -40,12 +55,10 @@ func TestDockerProcess(t *testing.T) {
 		switch {
 		case strings.Contains(args, "db.version()"):
 			fmt.Print(`["8",[]]`)
-		case strings.Contains(args, "estimatedDocumentCount"):
-			fmt.Print("[1,1,1,1]")
 		case strings.Contains(args, "server_version_num"):
 			fmt.Println("17\n0\n0")
 		case strings.Contains(args, "SELECT version_num FROM alembic_version"):
-			fmt.Println(schema + "\n1\n1\n1\n0\n0\n0")
+			fmt.Println(schema + "\n1\n1\n1\n1\n0\n0\n0\n0")
 		case strings.Contains(args, "SELECT EXISTS(SELECT 1 FROM ticker_analysis)"):
 			fmt.Println("t")
 		}
@@ -132,7 +145,7 @@ func TestCheckRequiresReadyServicesAndTheLocalSnapshotReceipt(t *testing.T) {
 		{"cannot list services", "", "ps --all", "legacy", "", "exit status 7", 200, 0},
 		{"missing receipt", `{"ready":true,"data":"prepared"}`, "", "missing", "", "installation preparation is incomplete", 200, 0},
 		{"another project's receipt", `{"ready":true,"data":"prepared"}`, "", "foreign", "", "invalid installation snapshot receipt", 200, 0},
-		{"Mongo fact missing", `{"ready":true,"data":"prepared"}`, "findOne", "valid", "1", "MongoDB collections are missing", 200, 0},
+		{"Empty MongoDB is ready", `{"ready":true,"data":"prepared"}`, "findOne", "valid", "1", "", 200, 0},
 		{"SQL revision missing", `{"ready":true,"data":"prepared"}`, "", "valid", "", "installation data revision is missing", 200, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

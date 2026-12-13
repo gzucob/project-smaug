@@ -19,6 +19,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 from uuid import uuid4
 
 import httpx
@@ -77,6 +78,7 @@ async def download_zip(
     failure = "no attempt made"
     cause: Exception | None = None
     for attempt in range(1, attempts + 1):
+        started = perf_counter()
         try:
             response = await http.get(
                 url,
@@ -89,6 +91,12 @@ async def download_zip(
             cause = exc
         else:
             if response.status_code == httpx.codes.OK:
+                logger.info(
+                    "Downloaded %s: %d bytes in %.2fs",
+                    url,
+                    len(response.content),
+                    perf_counter() - started,
+                )
                 await asyncio.to_thread(_write_atomic, dst, response.content)
                 return DownloadResult(
                     status_code=response.status_code,

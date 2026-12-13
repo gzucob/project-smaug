@@ -1,10 +1,11 @@
-"""Install a Linux native package into a disposable project and measure RAM."""
+"""Verify native first use in a disposable account with Docker available."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import platform
 import re
 import subprocess
 import tempfile
@@ -15,8 +16,10 @@ from typing import Any
 
 if __package__:
     from .installation_regression import port, request
+    from .verify_desktop import verify_checksum, verify_payload
 else:
     from installation_regression import port, request
+    from verify_desktop import verify_checksum, verify_payload
 
 DOCKER = ["docker"]
 UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
@@ -87,43 +90,99 @@ def cleanup(root: Path) -> None:
             docker_output(kind, *remove, *names)
 
 
-def partial_mongo_import(project: str) -> bool:
+def initial_import_started(root: Path) -> bool:
     try:
-        mongo = docker_output(
-            "ps",
-            "-q",
-            "--filter",
-            f"label=com.docker.compose.project={project}",
-            "--filter",
-            "label=com.docker.compose.service=mongo",
-            "--filter",
-            "health=healthy",
+        pending = json.loads((root / "pending.json").read_text())
+    except FileNotFoundError:
+        return False
+    return pending["import"]["started"] and not (root / "prepared.json").exists()
+
+
+def check_empty_mirror(project: str) -> None:
+    mongo = docker_output(
+        "ps",
+        "-q",
+        "--filter",
+        f"label=com.docker.compose.project={project}",
+        "--filter",
+        "label=com.docker.compose.service=mongo",
+    )
+    assert mongo
+    assert (
+        docker_output(
+            "exec",
+            mongo,
+            "mongosh",
+            "--quiet",
+            "smaug",
+            "--eval",
+            "print(db.raw_ingestions.estimatedDocumentCount() === 0"
+            " && db.raw_ingestions.getIndexes().some(i => i.name === 'run_id'));",
         )
-        return (
-            bool(mongo)
-            and docker_output(
-                "exec",
-                mongo,
-                "mongosh",
-                "--quiet",
-                "smaug",
-                "--eval",
-                "print(db.source_input_rows.estimatedDocumentCount() > 0);",
-            )
-            == "true"
-        )
-    except subprocess.CalledProcessError:
-        return False  # The container can still be starting.
+        == "true"
+    )
+
+
+def first_update_costs(project: str) -> dict[str, int | float]:
+    api = docker_output(
+        "ps",
+        "-q",
+        "--filter",
+        f"label=com.docker.compose.project={project}",
+        "--filter",
+        "label=com.docker.compose.service=api",
+    )
+    output = subprocess.run(
+        [*DOCKER, "logs", api], capture_output=True, text=True, check=True
+    )
+    log = output.stdout + output.stderr
+    downloads = re.findall(r"Downloaded \S+: (\d+) bytes in ([\d.]+)s", log)
+    source_inputs = re.findall(r"Mirrored \w+ \d+ in ([\d.]+)s", log)
+    preparation = re.findall(r"Initial source preparation finished in ([\d.]+)s", log)
+    return {
+        "archive_download_bytes": sum(int(size) for size, _ in downloads),
+        "archive_download_seconds": round(
+            sum(float(elapsed) for _, elapsed in downloads), 3
+        ),
+        "archive_mirror_seconds": round(sum(map(float, source_inputs)), 3),
+        "successful_source_preparation_seconds": round(sum(map(float, preparation)), 3),
+    }
+
+
+def wait_for_refresh(api: int, timeout: int, *, revision: str | None = None) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        refresh = request(api, "/prices/refresh-status")
+        if revision is None and refresh["state"] != "idle":
+            return
+        if (
+            revision is not None
+            and refresh["state"] == "completed"
+            and request(api, "/data/revision")["revision"] != revision
+        ):
+            return
+        time.sleep(1)
+    raise TimeoutError("Automatic update did not reach the requested state")
 
 
 def verify(
-    package: Path, edition: str, report: Path | None, *, exercise_recovery: bool
+    package: Path,
+    edition: str,
+    report: Path | None,
+    *,
+    exercise_recovery: bool,
+    update_timeout: int = 0,
 ) -> None:
     prefix = "smaug-installer" if edition == "full" else "smaug-backend-installer"
     with tempfile.TemporaryDirectory(prefix="smaug-prepared-") as temp:
         base = Path(temp)
-        subprocess.run(["dpkg-deb", "-x", package, base], check=True)
-        launcher = base / "usr" / "lib" / prefix / prefix
+        if platform.system() == "Windows":
+            verify_checksum(package)
+            verify_payload(package)
+            launcher = package
+        else:
+            subprocess.run(["dpkg-deb", "-x", package, base], check=True)
+            launcher = base / "usr" / "lib" / prefix / prefix
         root, home = base / "installation", base / "home"
         home.mkdir()
         api, web = port(), port()
@@ -143,21 +202,12 @@ def verify(
         resumed_project = None
         try:
             while proc.poll() is None:
-                rss = process_tree_rss(proc.pid)
                 config = pending_config(root)
-                docker = project_ram(config["project"]) if config else 0
-                peak_host = max(peak_host, rss)
-                if docker is not None:
-                    peak_docker = max(peak_docker, docker)
-                    peak_combined = max(peak_combined, rss + docker)
-                    samples += 1
                 if (
                     exercise_recovery
                     and resumed_project is None
                     and config
-                    and (root / "pending.json").exists()
-                    and not (root / "prepared.json").exists()
-                    and partial_mongo_import(config["project"])
+                    and initial_import_started(root)
                 ):
                     proc.kill()
                     proc.wait(timeout=15)
@@ -168,10 +218,22 @@ def verify(
                     start = time.monotonic()
                     peak_host = peak_docker = peak_combined = samples = 0
                     proc = subprocess.Popen(install, env=env)
+                    continue
+                if exercise_recovery and resumed_project is None:
+                    time.sleep(0.1)
+                    continue
+                rss = process_tree_rss(proc.pid)
+                docker = project_ram(config["project"]) if config else 0
+                peak_host = max(peak_host, rss)
+                if docker is not None:
+                    peak_docker = max(peak_docker, docker)
+                    peak_combined = max(peak_combined, rss + docker)
+                    samples += 1
                 time.sleep(0.25)
             if proc.returncode != 0:
                 raise subprocess.CalledProcessError(proc.returncode, proc.args)
-            elapsed = time.monotonic() - start
+            ready_at = time.monotonic()
+            elapsed = ready_at - start
             subprocess.run([*command, "check"], env=env, check=True)
             assert not (root / "snapshot-import").exists()
             assert not (root / "pending.json").exists()
@@ -183,9 +245,13 @@ def verify(
             )
             assert receipt["revision"] == manifest["snapshot"]["data_revision"]
             assert request(api, "/health")["commit"] == manifest["commit"]
+            check_empty_mirror(receipt["project"])
+            assert request(api, "/prices/refresh-status")["enabled"] is True
             assert request(api, "/analysis/PETR4")
+            assert request(api, "/prices/PETR4/history")["points"]
             assert request(api, "/portfolio") == []
-            assert request(api, "/data/revision")["revision"]
+            revision = request(api, "/data/revision")["revision"]
+            assert revision
             dividends = request(api, "/dividends/PETR4/history")
             shareholders = request(api, "/shareholders/PETR4/position")
             assert dividends["ticker"] == shareholders["ticker"] == "PETR4"
@@ -196,18 +262,31 @@ def verify(
                 "unresolved",
             }
             assert shareholders["coverage"] in {"available", "unavailable"}
-            assert isinstance(dividends["events"], list)
-            assert isinstance(shareholders["positions"], list)
+            assert dividends["events"]
+            assert shareholders["positions"]
             if edition == "full":
                 with urllib.request.urlopen(
                     f"http://127.0.0.1:{web}/ticker/PETR4", timeout=60
                 ) as page:
                     assert b"PETR4" in page.read()
                 assert request(web, "/api/data-revision")["revision"]
+            wait_for_refresh(api, 60)
+            update_seconds = None
+            update_costs = {}
+            if update_timeout:
+                wait_for_refresh(api, update_timeout, revision=revision)
+                update_seconds = round(time.monotonic() - ready_at, 3)
+                update_costs = first_update_costs(receipt["project"])
             if exercise_recovery:
                 assert receipt["project"] == resumed_project
                 assert request(api, "/portfolio/PETR4", "POST")["ticker"] == "PETR4"
+                config_path = root / "config.json"
+                saved_config = json.loads(config_path.read_text())
+                config_path.write_text(
+                    json.dumps({**saved_config, "auto_price_refresh": False})
+                )
                 subprocess.run(install, env=env, check=True)
+                assert request(api, "/prices/refresh-status")["enabled"] is False
                 assert any(
                     row["ticker"] == "PETR4" for row in request(api, "/portfolio")
                 )
@@ -217,6 +296,8 @@ def verify(
                 "package_bytes": package.stat().st_size,
                 "snapshot_revision": receipt["revision"],
                 "installer_seconds": round(elapsed, 3),
+                "first_update_seconds_after_install": update_seconds,
+                **update_costs,
                 "samples": samples,
                 "resumed_interrupted_import": resumed_project is not None,
                 "peak_host_installer_and_children_rss_bytes": peak_host,
@@ -239,12 +320,19 @@ def main() -> None:
     parser.add_argument("--edition", choices=("backend", "full"), required=True)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--exercise-recovery", action="store_true")
+    parser.add_argument(
+        "--update-timeout",
+        type=int,
+        default=0,
+        help="Seconds to wait for the first automatic publication (requires internet).",
+    )
     args = parser.parse_args()
     verify(
         args.package.resolve(),
         args.edition,
         args.report,
         exercise_recovery=args.exercise_recovery,
+        update_timeout=args.update_timeout,
     )
 
 

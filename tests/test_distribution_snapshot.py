@@ -60,7 +60,7 @@ def make_snapshot(directory: Path) -> Any:
         sql_hashes=sql_hashes,
         validation={"restore_verified": True},
         payloads=payloads,
-        native_size_budget_bytes=sum(p.size_bytes for p in payloads)
+        native_size_budget_bytes=payloads[1].size_bytes
         + snapshot.NATIVE_OVERHEAD_BYTES,
     )
     (directory / "manifest.json").write_text(manifest.model_dump_json())
@@ -111,9 +111,9 @@ def test_native_package_keeps_the_launcher_and_zip_offsets(tmp_path: Path) -> No
         assert stream.read(4) == b"PK\x01\x02"
     with zipfile.ZipFile(launcher) as archive:
         assert archive.testzip() is None
-        for name in snapshot.PAYLOAD_NAMES:
-            assert archive.getinfo(name).compress_type == zipfile.ZIP_STORED
-            assert archive.read(name) == (source / name).read_bytes()
+        assert "mongo.archive.xz" not in archive.namelist()
+        assert archive.getinfo("postgres.dump").compress_type == zipfile.ZIP_STORED
+        assert archive.read("postgres.dump") == (source / "postgres.dump").read_bytes()
 
 
 @pytest.mark.parametrize(

@@ -44,15 +44,20 @@ def verify_payload(path: Path) -> None:
                 != release["snapshot"]["manifest_sha256"]
             ):
                 raise ValueError(f"Snapshot manifest checksum mismatch: {path.name}")
-            for payload in json.loads(snapshot)["payloads"]:
-                name = payload["name"]
-                with archive.open(name) as dump:
-                    digest = hashlib.file_digest(dump, "sha256").hexdigest()
-                if (
-                    archive.getinfo(name).file_size != payload["size_bytes"]
-                    or digest != payload["sha256"]
-                ):
-                    raise ValueError(f"Embedded dump checksum mismatch: {name}")
+            if "mongo.archive.xz" in archive.namelist():
+                raise ValueError(f"Unexpected MongoDB archive: {path.name}")
+            (payload,) = (
+                item
+                for item in json.loads(snapshot)["payloads"]
+                if item["name"] == "postgres.dump"
+            )
+            with archive.open("postgres.dump") as dump:
+                digest = hashlib.file_digest(dump, "sha256").hexdigest()
+            if (
+                archive.getinfo("postgres.dump").file_size != payload["size_bytes"]
+                or digest != payload["sha256"]
+            ):
+                raise ValueError("Embedded PostgreSQL dump checksum mismatch")
 
 
 def verify_macos(
