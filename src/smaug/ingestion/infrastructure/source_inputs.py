@@ -17,9 +17,11 @@ from typing import Any, BinaryIO
 
 from pymongo import UpdateOne
 from pymongo.asynchronous.collection import AsyncCollection
+from pymongo.errors import BulkWriteError
 
 from smaug.ingestion.domain.source_inputs import SourceInputArchive, SourceInputRow
 from smaug.ingestion.infrastructure.models import (
+    SOURCE_INPUT_ROW_IDENTITY,
     SourceInputArchiveDocument,
     SourceInputRowDocument,
 )
@@ -320,38 +322,76 @@ class MongoSourceInputRepository:
         self, archive: SourceInputArchive, rows: Iterable[SourceInputRow]
     ) -> None:
         collection = self._row_collection()
-        pending = []
+        insert_only = archive.dataset == "COTAHIST"
+        batch_size = 10_000 if insert_only else 1_000
+        archive_key = self._key(archive)
+        pending: list[dict[str, object]] = []
         for row in rows:
-            key = {**self._key(archive), "member": row.member, "ordinal": row.ordinal}
             pending.append(
-                UpdateOne(
-                    key,
-                    {
-                        "$setOnInsert": {
-                            **key,
-                            "dataset": archive.dataset,
-                            "year": archive.year,
-                            "fields": dict(row.fields),
-                            "columns": list(row.columns),
-                            "cells": list(row.cells),
-                            "column_count_mismatch": len(row.columns) != len(row.cells),
-                            "code": row.fields.get(
-                                "CODNEG", row.fields.get("Codigo_Negociacao", "")
-                            ).strip(),
-                            "session": row.fields.get("DATA"),
-                            "cnpj": row.fields.get(
-                                "CNPJ_Companhia", row.fields.get("CNPJ_CIA")
-                            ),
-                        }
-                    },
-                    upsert=True,
-                )
+                {
+                    **archive_key,
+                    "member": row.member,
+                    "ordinal": row.ordinal,
+                    "dataset": archive.dataset,
+                    "year": archive.year,
+                    "fields": dict(row.fields),
+                    "columns": list(row.columns),
+                    "cells": list(row.cells),
+                    "column_count_mismatch": len(row.columns) != len(row.cells),
+                    "code": row.fields.get(
+                        "CODNEG", row.fields.get("Codigo_Negociacao", "")
+                    ).strip(),
+                    "session": row.fields.get("DATA"),
+                    "cnpj": row.fields.get(
+                        "CNPJ_Companhia", row.fields.get("CNPJ_CIA")
+                    ),
+                }
             )
-            if len(pending) == 1000:
-                await collection.bulk_write(pending, ordered=False)
-                pending.clear()
+            if len(pending) == batch_size:
+                await self._write_row_batch(
+                    collection, pending, insert_only=insert_only
+                )
+                pending = []
         if pending:
-            await collection.bulk_write(pending, ordered=False)
+            await self._write_row_batch(collection, pending, insert_only=insert_only)
+
+    @staticmethod
+    async def _write_row_batch(
+        collection: AsyncCollection[dict[str, Any]],
+        pending: list[dict[str, object]],
+        *,
+        insert_only: bool,
+    ) -> None:
+        if not insert_only:
+            await collection.bulk_write(
+                [
+                    UpdateOne(
+                        {key: row[key] for key in SOURCE_INPUT_ROW_IDENTITY},
+                        {"$setOnInsert": row},
+                        upsert=True,
+                    )
+                    for row in pending
+                ],
+                ordered=False,
+            )
+            return
+        try:
+            await collection.insert_many(pending, ordered=False)
+        except BulkWriteError as exc:
+            # A partial import can already hold rows with this immutable identity.
+            details = exc.details or {}
+            failures = details.get("writeErrors")
+            identity = dict.fromkeys(SOURCE_INPUT_ROW_IDENTITY, 1)
+            if (
+                details.get("writeConcernErrors")
+                or not failures
+                or any(
+                    failure.get("code") != 11000
+                    or failure.get("keyPattern") != identity
+                    for failure in failures
+                )
+            ):
+                raise
 
     async def complete(
         self, archive: SourceInputArchive, member_counts: Mapping[str, int]

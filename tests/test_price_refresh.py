@@ -37,6 +37,7 @@ from smaug.analysis.domain.price_refresh import (
     PriceRefreshStatusRepository,
 )
 from smaug.analysis.infrastructure.b3_prices import CotahistArchive
+from smaug.analysis.infrastructure.mongo_incremental import MongoRefreshInputs
 from smaug.analysis.infrastructure.sql_incremental import SqlRefreshCheckpoint
 from smaug.analysis.infrastructure.sql_price_refresh import (
     SqlPriceRefreshRepository,
@@ -47,6 +48,8 @@ from smaug.analysis.infrastructure.sqlalchemy_models import (
     RefreshCheckpointRow,
 )
 from smaug.portfolio.domain.taxonomy import Classification
+from smaug.shared.config import Settings
+from smaug.shared.errors import SourceError
 from tests.test_price_history import HistorySource, MemoryHistory, Shares
 
 
@@ -115,6 +118,157 @@ async def test_partial_source_writes_remain_unpublished(
     assert result == 1
     cvm.assert_awaited_once()
     publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize("rebuild", [False, True])
+async def test_initial_mirror_uses_paired_baseline_or_publishes_rebuilt_filings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rebuild: bool
+) -> None:
+    from smaug.entrypoints import cli
+
+    settings = Settings(
+        runtime_context="installation", source_artifact_dir=str(tmp_path)
+    )
+    mongo = MagicMock()
+    mongo.close = AsyncMock()
+    database = mongo[settings.mongo_db]
+    database["raw_ingestions"].distinct = AsyncMock(return_value=["123"])
+    checkpoints = MagicMock(
+        read=AsyncMock(return_value=RefreshCheckpoint(None, {})), save=AsyncMock()
+    )
+    reingest = AsyncMock(return_value=0)
+    restore = AsyncMock(side_effect=SourceError("offline") if rebuild else None)
+    publish = AsyncMock(return_value=0)
+    current = RefreshCheckpoint(None, {"COTAHIST:2026": "certified"})
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "init_database", AsyncMock(return_value=mongo))
+    monkeypatch.setattr(cli, "create_session_factory", MagicMock())
+    monkeypatch.setattr(cli, "SqlRefreshCheckpoint", lambda _: checkpoints)
+    monkeypatch.setattr(cli, "restore_snapshot", restore)
+    monkeypatch.setattr(cli, "_bootstrap_update_mirror", reingest)
+    monkeypatch.setattr(cli, "_run_sync_cotahist", AsyncMock(return_value=0))
+    monkeypatch.setattr(cli, "_run_sync_fundamentals", AsyncMock(return_value=0))
+    monkeypatch.setattr(cli, "_publish_refresh", publish)
+    monkeypatch.setattr(
+        cli.MongoDisclosureInventory,
+        "has_unfinished_publication",
+        AsyncMock(return_value=False),
+    )
+    monkeypatch.setattr(
+        cli.MongoDisclosureInventory,
+        "issuer_errors",
+        AsyncMock(return_value=frozenset()),
+    )
+    monkeypatch.setattr(
+        MongoRefreshInputs, "checkpoint", AsyncMock(return_value=current)
+    )
+    monkeypatch.setattr(
+        MongoRefreshInputs,
+        "changes",
+        AsyncMock(return_value=RefreshScope(frozenset(), False)),
+    )
+    engine = MagicMock()
+    if rebuild:
+        with pytest.raises(SourceError, match="--rebuild-mirror"):
+            await cli._refresh_mirrored_prices(
+                engine, MemoryStatus(), fundamentals=True
+            )
+        reingest.assert_not_awaited()
+        publish.assert_not_awaited()
+
+    assert (
+        await cli._refresh_mirrored_prices(
+            engine, MemoryStatus(), fundamentals=True, rebuild_mirror=rebuild
+        )
+        == 0
+    )
+    assert publish.await_count == 1
+    scope = publish.call_args.args[-1]
+    assert not scope.compare_prices
+    restore.assert_awaited_once()
+    if rebuild:
+        database["raw_ingestions"].distinct.assert_awaited_once_with(
+            "cvm_code", {"source": "cvm", "http_status": 200}
+        )
+        reingest.assert_awaited_once_with(settings)
+        assert scope.issuers == frozenset({"123"})
+        checkpoints.save.assert_not_awaited()
+    else:
+        reingest.assert_not_awaited()
+        checkpoints.save.assert_awaited_once_with(current)
+        assert publish.call_args.args[2] == current
+        assert not scope.issuers
+
+
+async def test_first_publication_waits_for_both_sources_then_adjusts_split() -> None:
+    previous = RefreshCheckpoint(None, {})
+    current = RefreshCheckpoint("filing", {"COTAHIST:2026": "new", "FCA:2026": "new"})
+    scope = RefreshScope(frozenset({"123"}), True)
+    checkpoint = AsyncMock(return_value=current)
+    cvm = AsyncMock(side_effect=[1, 0])
+    histories = MemoryHistory()
+    builder = BuildPriceHistoryUseCase(HistorySource(), Shares(), histories)
+    rebuilt = await builder.execute("NEW3", 2024, 2024, persist=False)
+    original = replace(
+        rebuilt,
+        points=(replace(rebuilt.points[0], adjusted=Decimal(60), factor=Decimal(1)),),
+    )
+    await histories.save(original)
+    before = TickerAnalysis(
+        ticker="NEW3",
+        classification=Classification(setor="Industrial"),
+        reference_date=date(2023, 12, 31),
+        computed_at=datetime.now(UTC),
+        indicators=Indicators(),
+        price=Decimal(60),
+        price_source_session=date(2024, 4, 15),
+    )
+    after = replace(
+        before,
+        reference_date=date(2024, 3, 31),
+        price=Decimal(30),
+        price_source_session=date(2024, 4, 16),
+    )
+    prices = AsyncMock()
+    prices.get.return_value = MarketData(
+        price=after.price, price_source_session=after.price_source_session
+    )
+    analyses = AsyncMock()
+    analyses.latest.return_value = before
+    analyzer = AsyncMock()
+    analyzer.execute.return_value = AnalysisRun(
+        (TickerOutcome("NEW3", AnalysisStatus.ANALYZED, (after,)),)
+    )
+    refresh = RefreshPricesUseCase(builder, histories, analyses, prices, analyzer)
+
+    async def publish(received: RefreshCheckpoint, changed: RefreshScope) -> int:
+        assert (received, changed) == (current, scope)
+        return await refresh.execute(("NEW3",))
+
+    async def update() -> int:
+        return await refresh_incrementally(
+            previous,
+            require_all_sources=True,
+            sync_prices=AsyncMock(return_value=0),
+            sync_fundamentals=cvm,
+            checkpoint=checkpoint,
+            changes=AsyncMock(return_value=scope),
+            has_unfinished_disclosures=AsyncMock(return_value=False),
+            publish=publish,
+        )
+
+    assert await update() == 1
+    checkpoint.assert_not_awaited()
+    analyzer.execute.assert_not_awaited()
+    assert await histories.latest("NEW3") == original
+
+    assert await update() == 0
+    analyzer.execute.assert_awaited_once_with(["NEW3"])
+    published = await histories.latest("NEW3")
+    assert published is not None
+    assert [point.code for point in published.points] == ["OLD3", "NEW3"]
+    assert [point.as_traded for point in published.points] == [Decimal(60), Decimal(30)]
+    assert [point.adjusted for point in published.points] == [Decimal(30), Decimal(30)]
 
 
 async def test_fundamentals_can_publish_when_b3_is_offline_without_partial_writes() -> (

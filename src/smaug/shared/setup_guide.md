@@ -85,10 +85,16 @@ Abra `@@INSTALLER@@.exe` com dois cliques. Para Windows ARM64, use
 
 No gerenciador, escolha **Completo** ou **Backend** e clique em **Instalar o Smaug**.
 
-O instalador importa a base incluída no pacote, com os dados públicos CVM/B3,
-as análises e o histórico de preços já calculados. O Docker baixa automaticamente
-as imagens que faltarem. A interface mostra a atividade e os detalhes da
-operação.
+O instalador carrega no PostgreSQL as análises, o histórico de preços, os
+dividendos e as posições acionárias já preparados. O Docker baixa
+automaticamente as imagens que faltarem. A interface mostra a atividade e os
+detalhes da instalação.
+
+Assim que o aplicativo está pronto, a atualização em segundo plano baixa,
+valida e restaura o snapshot do MongoDB correspondente à base instalada.
+Você pode usar os dados incluídos durante essa operação. Depois da restauração,
+o Smaug busca apenas as novidades da CVM e da B3. Se houver uma falha, o
+atualizador tenta novamente e os dados já publicados continuam disponíveis.
 
 Se a importação for interrompida, reabra o instalador original e clique em
 **Retomar instalação**. O instalador recupera o projeto criado para essa

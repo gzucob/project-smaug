@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from beanie import init_beanie
 from pymongo import AsyncMongoClient
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 from smaug.analysis.infrastructure.b3_prices import _reduce
 from smaug.analysis.infrastructure.mongo_incremental import MongoRefreshInputs
@@ -77,6 +77,48 @@ def tape_archive(tmp_path: Path) -> Path:
             "COTAHIST_A2015.TXT": "\n".join(lines) + "\n",
         },
     )
+
+
+@pytest.mark.skipif(
+    not os.environ.get("SMAUG_TEST_MONGO_URI"),
+    reason="Set SMAUG_TEST_MONGO_URI to test COTAHIST bulk insert recovery",
+)
+async def test_cotahist_insert_resumes_full_batches_and_rejects_other_duplicates(
+    tmp_path: Path,
+) -> None:
+    reader = LocalSourceInputReader(tape_archive(tmp_path))
+    archive = await reader.inspect()
+    reader.close()
+    name = f"cotahist_insert_test_{uuid4().hex}"
+    async with AsyncMongoClient(os.environ["SMAUG_TEST_MONGO_URI"]) as client:
+        database = client[name]
+        collection = database["source_input_rows"]
+        repository = MongoSourceInputRepository(
+            database["source_input_archives"], collection
+        )
+        template = SourceInputRow(
+            "COTAHIST_A2015.TXT", 1, {"TIPREG": "01", "CODNEG": "PETR4"}
+        )
+        try:
+            await collection.create_indexes(SourceInputRowDocument.Settings.indexes)
+            await repository.write_rows(
+                archive, (replace(template, ordinal=i) for i in range(1, 10_002))
+            )
+            first = await collection.find_one({"ordinal": 1})
+            assert first is not None
+            await repository.write_rows(
+                archive, (replace(template, ordinal=i) for i in range(1, 10_004))
+            )
+            assert await collection.count_documents({}) == 10_003
+            assert await collection.find_one({"ordinal": 1}) == first
+            assert not await repository.completed(archive)
+
+            await collection.create_index("ordinal", unique=True)
+            unrelated_archive = replace(archive, artifact_id=f"sha256:{'f' * 64}")
+            with pytest.raises(BulkWriteError):
+                await repository.write_rows(unrelated_archive, [template])
+        finally:
+            await client.drop_database(name)
 
 
 @pytest.mark.skipif(

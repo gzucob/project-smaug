@@ -159,7 +159,6 @@ def verify_payloads(directory: Path, expected: Compatibility) -> Manifest:
         raise ValueError("Snapshot is incompatible with this runtime/schema/contract")
     if [payload.name for payload in manifest.payloads] != list(PAYLOAD_NAMES):
         raise ValueError("Unexpected snapshot payload names")
-    total = 0
     for payload in manifest.payloads:
         path = directory / payload.name
         if path.is_symlink() or not path.is_file():
@@ -168,8 +167,7 @@ def verify_payloads(directory: Path, expected: Compatibility) -> Manifest:
             raise ValueError(f"Payload size mismatch: {payload.name}")
         if digest_file(path) != payload.sha256:
             raise ValueError(f"Payload checksum mismatch: {payload.name}")
-        total += payload.size_bytes
-    budget = total + NATIVE_OVERHEAD_BYTES
+    budget = manifest.payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES
     if manifest.native_size_budget_bytes != budget or budget >= RELEASE_ASSET_LIMIT:
         raise ValueError("Native package exceeds the GitHub Releases asset budget")
     revision = hashlib.sha256(
@@ -861,8 +859,7 @@ def build(args: argparse.Namespace) -> None:
                 },
             },
             payloads=payloads,
-            native_size_budget_bytes=sum(p.size_bytes for p in payloads)
-            + NATIVE_OVERHEAD_BYTES,
+            native_size_budget_bytes=payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES,
         )
         manifest_path = output / "manifest.json"
         manifest_path.write_text(manifest.model_dump_json(indent=2) + "\n")

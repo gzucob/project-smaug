@@ -256,6 +256,27 @@ Os guias de instalação e MCP, também distribuídos nos pacotes, têm uma úni
 `src/smaug/shared/setup_guide.md`. Após editá-la, execute
 `uv run python scripts/render_setup_guide.py`.
 
+O pacote nativo inclui o dump certificado do PostgreSQL. Assim que a API
+serve os dados consolidados, o atualizador baixa `smaug-mongo.archive.xz`
+da release original do instalador, verifica tamanho e SHA-256 e restaura o
+MongoDB. Só depois sincroniza alterações CVM/B3 e publica novos resultados.
+Uma falha preserva a base SQL; na próxima tentativa, um download completo é
+reutilizado após a conferência do checksum.
+
+Para tentar novamente agora, use `smaug cli sync-updates --force`. Se o
+snapshot estiver indisponível, `smaug cli sync-updates --rebuild-mirror`
+seleciona a reconstrução pela CVM/B3 e retoma a partir dos arquivos já
+validados. Para reconstruir um espelho existente, use `smaug cli prepare`.
+
+Para medir a instalação Completa no Windows amd64, use o executável e seu
+checksum em uma conta descartável com Docker. `--update-timeout` requer acesso
+à release publicada e às fontes públicas e espera a primeira publicação que
+inclua insumos novos.
+
+```powershell
+uv run python scripts/installer/verify_prepared.py --package smaug-installer.exe --edition full --update-timeout 5400
+```
+
 ## Site de downloads
 
 `website/` usa React, TypeScript, Vite e Tailwind. O site é estático e não depende

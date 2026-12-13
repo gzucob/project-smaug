@@ -76,7 +76,7 @@ type preparedSnapshot struct {
 }
 
 var mongoSnapshotCollections = []string{"ingestion_validations", "raw_ingestions", "source_input_archives", "source_input_rows"}
-var postgresSnapshotTables = []string{"analysis_outcomes", "price_histories", "ticker_analysis"}
+var postgresSnapshotTables = []string{"analysis_outcomes", "price_histories", "ticker_analysis", "ticker_sections"}
 
 func snapshotImage(image, name string) bool {
 	return strings.HasPrefix(image, name+"@sha256:") && digestPattern.MatchString(image)
@@ -290,10 +290,12 @@ func (m *Manager) stageNativePayload(path, version string, includeSnapshot bool)
 		return release, err
 	}
 	fmt.Println("Verificando e extraindo a base de dados incluída no instalador.")
-	for _, payload := range meta.Payloads {
-		if err := extractVerified(entries[payload.Name], filepath.Join(dumps, payload.Name), payload.SHA256, payload.Size); err != nil {
-			return release, err
-		}
+	if entries[mongoPayload] != nil {
+		return release, errors.New("unexpected MongoDB archive in native package")
+	}
+	payload := meta.Payloads[1]
+	if err := extractVerified(entries[payload.Name], filepath.Join(dumps, payload.Name), payload.SHA256, payload.Size); err != nil {
+		return release, err
 	}
 	if err := os.WriteFile(filepath.Join(dumps, snapshotManifest), snapshot, 0600); err != nil {
 		return release, err
@@ -311,16 +313,15 @@ func (m *Manager) verifiedStagedSnapshot(release Manifest) (snapshotMetadata, er
 	if err != nil {
 		return meta, err
 	}
-	for _, payload := range meta.Payloads {
-		path := m.file("snapshot-import", payload.Name)
-		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() != payload.Size {
-			return meta, fmt.Errorf("invalid staged snapshot file: %s", payload.Name)
-		}
-		hash, err := hashFile(path)
-		if err != nil || hash != payload.SHA256 {
-			return meta, fmt.Errorf("staged snapshot checksum mismatch: %s", payload.Name)
-		}
+	payload := meta.Payloads[1]
+	path := m.file("snapshot-import", payload.Name)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != payload.Size {
+		return meta, fmt.Errorf("invalid staged snapshot file: %s", payload.Name)
+	}
+	hash, err := hashFile(path)
+	if err != nil || hash != payload.SHA256 {
+		return meta, fmt.Errorf("staged snapshot checksum mismatch: %s", payload.Name)
 	}
 	return meta, nil
 }
@@ -425,10 +426,6 @@ func (m *Manager) importSnapshot(p Pending, release Manifest, meta snapshotMetad
 	if err := writeJSON(m.file("pending.json"), p); err != nil {
 		return err
 	}
-	fmt.Println("Importando MongoDB.")
-	if err := m.restoreSnapshotMongo(s); err != nil {
-		return err
-	}
 	fmt.Println("Importando PostgreSQL.")
 	in, err := os.Open(m.file("snapshot-import", postgresPayload))
 	if err != nil {
@@ -439,7 +436,20 @@ func (m *Manager) importSnapshot(p Pending, release Manifest, meta snapshotMetad
 		return err
 	}
 	fmt.Println("Conferindo a importação e inicializando a instalação.")
-	return m.verifyRestoredSnapshot(s, release, meta)
+	if err := m.verifyRestoredSnapshot(s, release, meta); err != nil {
+		return err
+	}
+	payload := meta.Payloads[0]
+	seed, err := json.Marshal(struct {
+		Release string           `json:"release"`
+		Payload snapshotPayload  `json:"payload"`
+		Major   int              `json:"mongo_major"`
+		Counts  map[string]int64 `json:"counts"`
+	}{release.Version, payload, release.Snapshot.MongoMajor, meta.Coverage})
+	if err != nil {
+		return err
+	}
+	return m.compose(s, strings.NewReader(string(seed)), nil, "run", "--rm", "--no-deps", "-T", "cli", "init-mirror", "--snapshot")
 }
 
 func (m *Manager) snapshotMongo(s State, js string) (string, error) {
@@ -450,55 +460,28 @@ func (m *Manager) snapshotSQL(s State, sql string) (string, error) {
 	return m.capture(s, "exec", "-T", "postgres", "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-U", "smaug", "-d", "smaug", "-c", sql)
 }
 
-func (m *Manager) restoreSnapshotMongo(s State) error {
-	in, err := os.Open(m.file("snapshot-import", mongoPayload))
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	reader, writer := io.Pipe()
-	decode := make(chan error, 1)
-	go func() {
-		err := m.compose(s, in, writer, "run", "--rm", "--no-deps", "-T", "snapshot-decoder")
-		writer.CloseWithError(err)
-		decode <- err
-	}()
-	restoreErr := m.compose(s, reader, nil, "exec", "-T", "mongo", "mongorestore", "--archive", "--stopOnError", "--nsInclude=smaug.*")
-	reader.Close()
-	return errors.Join(restoreErr, <-decode)
-}
-
 func (m *Manager) verifyRestoredSnapshot(s State, release Manifest, meta snapshotMetadata) error {
-	names, _ := json.Marshal(mongoSnapshotCollections)
-	script := fmt.Sprintf(`const names = %s; if (JSON.stringify(db.getCollectionNames().sort()) !== JSON.stringify(names)) quit(1); print(JSON.stringify(names.map(n => db.getCollection(n).estimatedDocumentCount())));`, names)
-	got, err := m.snapshotMongo(s, script)
-	if err != nil {
-		return err
-	}
-	var counts []int64
-	for _, name := range mongoSnapshotCollections {
-		counts = append(counts, meta.Coverage[name])
-	}
-	want, _ := json.Marshal(counts)
-	if got != string(want) {
-		return errors.New("restored MongoDB coverage does not match the snapshot")
-	}
 	sql := "SELECT version_num FROM alembic_version;"
 	expected := []string{release.Schema}
 	for _, name := range postgresSnapshotTables {
 		sql += "SELECT count(*) FROM " + name + ";"
 		expected = append(expected, strconv.FormatInt(meta.Coverage[name], 10))
 	}
-	sql += "SELECT count(*) FROM portfolio; SELECT count(*) FROM price_refresh_status; SELECT count(*) FROM ui_data_revision;"
-	expected = append(expected, "0", "0", "0")
-	got, err = m.snapshotSQL(s, sql)
+	sql += "SELECT count(*) FROM portfolio; SELECT count(*) FROM price_refresh_status; SELECT count(*) FROM ui_data_revision; SELECT count(*) FROM refresh_checkpoint;"
+	expected = append(expected, "0", "0", "0", "0")
+	got, err := m.snapshotSQL(s, sql)
 	if err != nil {
 		return err
 	}
 	if got != strings.Join(expected, "\n") {
 		return errors.New("restored PostgreSQL schema or coverage does not match the snapshot")
 	}
-	_, err = m.snapshotSQL(s, "INSERT INTO ui_data_revision (id, generation) VALUES (1, 1)")
+	// Record the empty mirror before any manual ingestion can advance it.
+	_, err = m.snapshotSQL(s, `
+        INSERT INTO ui_data_revision (id, generation) VALUES (1, 1);
+        INSERT INTO refresh_checkpoint (id, archives, retry_tickers)
+        VALUES (1, '{}', '[]');
+    `)
 	return err
 }
 
@@ -512,11 +495,6 @@ func (m *Manager) checkPreparedSnapshot(s State) error {
 	}
 	if prepared.Project != m.Config.Project || !sha256Pattern.MatchString(prepared.Revision) {
 		return errors.New("invalid installation snapshot receipt")
-	}
-	names, _ := json.Marshal(mongoSnapshotCollections)
-	_, err := m.snapshotMongo(s, fmt.Sprintf(`if (!%s.every(n => db.getCollectionNames().includes(n) && db.getCollection(n).findOne({}, {_id:1}) !== null)) quit(1);`, names))
-	if err != nil {
-		return fmt.Errorf("imported MongoDB collections are missing or unreadable: %w", err)
 	}
 	revision, err := m.snapshotSQL(s, "SELECT generation FROM ui_data_revision WHERE id=1 AND generation>=1")
 	if err != nil || revision == "" {

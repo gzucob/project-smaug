@@ -85,6 +85,9 @@ class SourceInputArchiveDocument(Document):
         ]
 
 
+SOURCE_INPUT_ROW_IDENTITY = ("artifact_id", "parser_version", "member", "ordinal")
+
+
 class SourceInputRowDocument(Document):
     """Lossless source fields, indexed without choosing a financial basis."""
 
@@ -106,13 +109,7 @@ class SourceInputRowDocument(Document):
         name = "source_input_rows"
         indexes = [
             IndexModel(
-                [
-                    ("artifact_id", 1),
-                    ("parser_version", 1),
-                    ("member", 1),
-                    ("ordinal", 1),
-                ],
-                unique=True,
+                [(key, ASCENDING) for key in SOURCE_INPUT_ROW_IDENTITY], unique=True
             ),
             IndexModel([("dataset", 1), ("code", 1), ("year", 1), ("session", 1)]),
             IndexModel([("dataset", 1), ("cnpj", 1), ("year", 1)]),

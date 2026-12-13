@@ -18,6 +18,7 @@ async def refresh_incrementally(
     changes: Callable[[RefreshCheckpoint, RefreshCheckpoint], Awaitable[RefreshScope]],
     has_unfinished_disclosures: Callable[[], Awaitable[bool]],
     publish: Callable[[RefreshCheckpoint, RefreshScope], Awaitable[int]],
+    require_all_sources: bool = False,
 ) -> int:
     """Only publish inputs that completed ingestion, retaining cursors on error."""
     started = perf_counter()
@@ -25,6 +26,9 @@ async def refresh_incrementally(
     fundamentals_status = (
         await _sync("CVM", sync_fundamentals) if sync_fundamentals is not None else 0
     )
+    if require_all_sources and (price_status or fundamentals_status):
+        logger.warning("Initial publication deferred until all sources synchronize")
+        return 1
     current = await checkpoint()
     scope = await changes(previous, current)
     if (price_status and scope.compare_prices) or await has_unfinished_disclosures():

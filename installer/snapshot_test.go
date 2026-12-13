@@ -44,8 +44,10 @@ func snapshotFixture(t *testing.T, m *Manager, s State) Pending {
 	}
 	for _, name := range []string{mongoPayload, postgresPayload} {
 		data := []byte("fixture")
-		if err := os.WriteFile(m.file("snapshot-import", name), data, 0600); err != nil {
-			t.Fatal(err)
+		if name == postgresPayload {
+			if err := os.WriteFile(m.file("snapshot-import", name), data, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		sum := sha256.Sum256(data)
 		meta.Payloads = append(meta.Payloads, snapshotPayload{name, int64(len(data)), hex.EncodeToString(sum[:])})
@@ -124,7 +126,7 @@ func TestNativePayloadSeparatesPreparedDatabasesFromRuntimeUpgrades(t *testing.T
 		read(name, source.file("releases", source.State.Version, name))
 	}
 	read("manifest.json", source.file("releases", source.State.Version, "manifest.json"))
-	for _, name := range []string{snapshotManifest, mongoPayload, postgresPayload} {
+	for _, name := range []string{snapshotManifest, postgresPayload} {
 		read(name, source.file("snapshot-import", name))
 	}
 	writeNative := func(t *testing.T, omit string, corrupt string) string {
@@ -256,7 +258,10 @@ func TestInterruptedSnapshotRestartsOnlyItsFreshProject(t *testing.T) {
 	}
 	commands, _ := os.ReadFile(log)
 	resume := string(commands[len(first):])
-	if !strings.Contains(resume, "down --volumes") || !strings.Contains(resume, "run --rm --no-deps -T snapshot-decoder") ||
+	if !strings.Contains(resume, "down --volumes") || !strings.Contains(resume, "run --rm --no-deps -T cli init-mirror --snapshot") ||
+		!strings.Contains(resume, `"release":"`+p.Target.Version+`","payload":{"name":"mongo.archive.xz"`) ||
+		!strings.Contains(resume, "INSERT INTO refresh_checkpoint") ||
+		strings.Contains(resume, "mongorestore") ||
 		strings.Contains(resume, "cli prepare") ||
 		strings.Contains(resume, "migrate upgrade") || !strings.Contains(resume, "--wait-timeout") {
 		t.Fatalf("incorrect resumed commands: %s", resume)
@@ -291,5 +296,39 @@ func TestPreparedReleaseKeepsExistingDatabases(t *testing.T) {
 	after, _ := json.Marshal(m.Config)
 	if string(before) != string(after) {
 		t.Fatal("upgrade replaced the existing configuration")
+	}
+}
+
+func TestPreparedReleaseHonorsPersistedAutoRefresh(t *testing.T) {
+	log := mockDocker(t)
+	m, _ := managerFixture(t)
+	if err := m.newConfig("backend", 18000, 13000); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Config.AutoPriceRefresh {
+		t.Fatal("new installations must enable automatic refresh")
+	}
+	snapshotFixture(t, m, m.State)
+	t.Setenv("AUTO_PRICE_REFRESH", "inherited")
+	for _, enabled := range []bool{true, false} {
+		m.Config.AutoPriceRefresh = enabled
+		if err := writeJSON(m.file("config.json"), m.Config); err != nil {
+			t.Fatal(err)
+		}
+		if err := readJSON(m.file("config.json"), &m.Config); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.compose(m.State, nil, nil, "verify-auto-refresh"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "AUTO_PRICE_REFRESH=true") ||
+		!strings.Contains(string(data), "AUTO_PRICE_REFRESH=false") ||
+		strings.Contains(string(data), "AUTO_PRICE_REFRESH=inherited") {
+		t.Fatalf("unexpected Compose refresh settings: %s", data)
 	}
 }

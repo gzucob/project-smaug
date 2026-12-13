@@ -1,14 +1,16 @@
 """Full preparation discovers source coverage and resumes failed work."""
 
 import asyncio
+from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
 from smaug.ingestion.domain.preparation import preparation_batches
 from smaug.ingestion.infrastructure.archive_catalog import CvmArchiveCatalog
-from smaug.shared.config import DEFAULT_CVM_MODULES
+from smaug.shared.config import DEFAULT_CVM_MODULES, Settings
 from smaug.shared.errors import SourceMalformedError
 from smaug.shared.preparation import PreparationStep, prepare_data
 
@@ -54,6 +56,42 @@ async def test_installation_allows_only_b3_quarantine_and_still_requires_verific
         "CASH_DIVIDEND_B3",
     )
     assert '"verification"' not in state.read_text().split('"completed":')[1]
+
+
+async def test_initial_mirror_resumes_before_replaying_verified_archives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from smaug.entrypoints import cli
+
+    async def discover(_catalog: CvmArchiveCatalog) -> dict[str, tuple[int, ...]]:
+        return {"DFP": (2025,), "ITR": (2026,), "FRE": (2025,)}
+
+    results: Iterator[int] = iter((0, 1, 0, 0, 0))
+    ingest = AsyncMock(side_effect=lambda *_args, **_kwargs: next(results))
+    source_inputs = AsyncMock(return_value=0)
+    analyze = AsyncMock()
+    monkeypatch.setattr(CvmArchiveCatalog, "discover", discover)
+    monkeypatch.setattr(cli, "_run_ingest", ingest)
+    monkeypatch.setattr(cli, "_run_prepare_source_inputs", source_inputs)
+    monkeypatch.setattr(cli, "_run_analyze", analyze)
+
+    settings = Settings(source_artifact_dir=str(tmp_path))
+    assert await cli._bootstrap_update_mirror(settings) == 1
+    assert await cli._bootstrap_update_mirror(settings) == 0
+    source_inputs.assert_awaited_once_with(resume=True)
+    assert [call.kwargs["document"] for call in ingest.await_args_list] == [
+        "DFP",
+        "ITR",
+        "ITR",
+        "DFP",
+        "DFP",
+    ]
+    assert ingest.await_args_list[-1].kwargs["modules"] == (
+        "LISTING_B3",
+        "CAPITAL_EVENT_B3",
+        "CASH_DIVIDEND_B3",
+    )
+    analyze.assert_not_awaited()
 
 
 async def test_catalog_uses_published_links_and_keeps_dataset_periods_separate() -> (
