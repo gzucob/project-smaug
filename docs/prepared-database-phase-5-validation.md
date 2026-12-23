@@ -122,6 +122,11 @@ uv run python scripts/distribution_snapshot.py validate \
 O diretório `--work` deve ser novo. A verificação de integridade e compatibilidade
 precede a criação dos bancos de restauração.
 
+Quando `mongorestore` está no `PATH` do ambiente Linux que executa a ferramenta,
+a restauração usa a conexão direta ao MongoDB descartável pela rede privada
+do Docker. Caso contrário, usa `docker exec`. Ambos os caminhos usam quatro
+workers de inserção e preservam os índices do dump.
+
 A extração/importação automática pelo instalador pertence à fase 6 (#353).
 A validação dos pacotes finais transferidos/publicados pertence à fase 10
 (#357). Esta fase entrega os dumps e o contrato verificável de distribuição;

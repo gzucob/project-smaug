@@ -360,18 +360,7 @@ class Builder:
                     time.sleep(1)
             else:
                 raise RuntimeError(f"Database not ready: {name}")
-        addresses = [
-            self.run(
-                [
-                    "docker",
-                    "inspect",
-                    "--format",
-                    "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-                    name,
-                ]
-            )
-            for name in (mongo, postgres)
-        ]
+        addresses = [self.database_address(name) for name in (mongo, postgres)]
         # Explicit settings prevent a local .env from redirecting a build or
         # introducing machine-dependent cache paths, modules or FCA selection.
         env = {
@@ -390,6 +379,17 @@ class Builder:
             B3_CACHE_DIR=str(self.work / "absent-b3"),
         )
         return mongo, postgres, env
+
+    def database_address(self, name: str) -> str:
+        return self.run(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                name,
+            ]
+        )
 
     def clone_public(self, source: str, database: str, target: str) -> None:
         # fsyncLock blocks every writer, including ones outside Smaug. It is
@@ -698,16 +698,20 @@ class Builder:
             "disk_sample_interval_seconds": 1,
         }
 
-    def _import(self, mongo: str, postgres: str, directory: Path) -> None:
+    def restore_mongo_archive(self, mongo: str, archive: Path) -> None:
+        restore_tool = shutil.which("mongorestore")
+        command = (
+            [restore_tool, "--uri", f"mongodb://{self.database_address(mongo)}:27017"]
+            if restore_tool is not None
+            else ["docker", "exec", "-i", mongo, "mongorestore"]
+        )
         with subprocess.Popen(
             [
-                "docker",
-                "exec",
-                "-i",
-                mongo,
-                "mongorestore",
+                *command,
                 "--archive",
                 "--stopOnError",
+                "--numInsertionWorkersPerCollection=4",
+                *(f"--nsInclude=smaug.{name}" for name in MONGO_COLLECTIONS),
             ],
             stdin=subprocess.PIPE,
             stdout=self.log,
@@ -715,11 +719,14 @@ class Builder:
         ) as restore:
             assert restore.stdin is not None
             try:
-                extract_archive(directory / PAYLOAD_NAMES[0], restore.stdin)
+                extract_archive(archive, restore.stdin)
             finally:
                 restore.stdin.close()
             if restore.wait() != 0:
                 raise RuntimeError("Mongo logical restore failed")
+
+    def _import(self, mongo: str, postgres: str, directory: Path) -> None:
+        self.restore_mongo_archive(mongo, directory / PAYLOAD_NAMES[0])
         self.stream(
             [
                 "docker",
