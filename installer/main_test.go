@@ -223,6 +223,35 @@ func TestTransitionBacksUpBeforeMigrationAndCommitsAfterHealth(t *testing.T) {
 		t.Fatal("backup not complete")
 	}
 }
+
+func TestTransitionRejectsOlderReleaseWithoutStoppingServices(t *testing.T) {
+	log := mockDocker(t)
+	m, _ := managerFixture(t)
+	older := State{"2026.09.30-" + strings.Repeat("c", 12), m.State.Edition}
+	source := fixtureBundle(t, t.TempDir(), older.Version, strings.Repeat("c", 40), "0044")
+	if _, err := m.stage(source); err != nil {
+		t.Fatal(err)
+	}
+
+	err := m.transition(older)
+	if err == nil || !strings.Contains(err.Error(), "downgrades are not supported") {
+		t.Fatalf("expected downgrade rejection, got %v", err)
+	}
+	commands, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"pull", "stop", "pg_dump", "migrate"} {
+		if strings.Contains(string(commands), command) {
+			t.Fatalf("rejected downgrade ran an unexpected command: %s", commands)
+		}
+	}
+	var current State
+	if err := readJSON(m.file("current.json"), &current); err != nil || current != m.State || exists(m.file("pending.json")) {
+		t.Fatalf("rejected downgrade changed installation state: %+v, %v", current, err)
+	}
+}
+
 func TestBackupFailureNeverRunsMigrationOrChangesCurrent(t *testing.T) {
 	log := mockDocker(t)
 	t.Setenv("SMAUG_DOCKER_FAIL", "pg_dump")

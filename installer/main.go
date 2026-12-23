@@ -861,6 +861,9 @@ func (m *Manager) transition(target State) error {
 	if err != nil {
 		return err
 	}
+	if olderRelease(target.Version, old.Version) {
+		return fmt.Errorf("release %s predates installed release %s; downgrades are not supported", target.Version, old.Version)
+	}
 	// A database major upgrade needs a dedicated export/import procedure.
 	if next.Images["mongo"] != prev.Images["mongo"] || next.Images["postgres"] != prev.Images["postgres"] {
 		return errors.New("database image changes require a dedicated upgrade; automatic database replacement is disabled")

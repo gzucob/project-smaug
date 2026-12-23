@@ -233,7 +233,10 @@ func (g *guiServer) probe() {
 		}
 		if response.StatusCode == 200 && json.NewDecoder(response.Body).Decode(&latest) == nil && releasePattern.MatchString(latest.Version) {
 			g.mu.Lock()
-			g.state.Latest = latest.Version
+			g.state.Latest = ""
+			if !olderRelease(latest.Version, g.state.Version) {
+				g.state.Latest = latest.Version
+			}
 			g.mu.Unlock()
 		}
 	}

@@ -54,12 +54,24 @@ PostgreSQL, served by a read API. Both phases are already implemented (see
 
 Always restate the stack before proposing architecture or dependencies.
 
+## Data Storage Boundary
+
+- MongoDB is the auxiliary store for raw source data. Keep CVM and B3 records
+  and their ingestion provenance there for validation, updates, and analysis.
+- PostgreSQL is the source of truth for consolidated data. Persist selected,
+  normalized, and derived results there, with their source provenance.
+- Product reads of consolidated data, including FastAPI responses used by the
+  frontend and MCP, read from PostgreSQL. Build and update those results through
+  the existing CLI workflows.
+
 ## Source of Truth
 - The code is the source of truth for implemented behavior.
 - Tests state the invariants the implementation must preserve.
 - GitHub issues — what is left. A follow-up lives here, never in prose.
 - Pull requests and Git history preserve why implemented behavior changed.
 - The `AGENTS.md` hierarchy contains only durable engineering rules.
+- Do not make assumptions. Base every response on concrete evidence. Be
+  prepared to provide proof of your claims if asked.
 
 ### Design rule for indicator changes
 

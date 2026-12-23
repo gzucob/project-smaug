@@ -1,6 +1,7 @@
 """Build and verify public logical snapshots in disposable, offline Docker databases.
 
-Requires Docker, the repository's uv environment and a frozen CVM/B3 Mongo mirror.
+Requires Docker, the repository's uv environment and a frozen CVM/B3 Mongo mirror
+or a previously certified snapshot.
 Never reads a source PostgreSQL database or copies a personal database wholesale.
 Only the explicitly named source Mongo container is briefly write-locked; all
 other mutations affect containers created by this process. Dumps stay outside Git.
@@ -160,13 +161,7 @@ def verify_payloads(directory: Path, expected: Compatibility) -> Manifest:
     if [payload.name for payload in manifest.payloads] != list(PAYLOAD_NAMES):
         raise ValueError("Unexpected snapshot payload names")
     for payload in manifest.payloads:
-        path = directory / payload.name
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"Invalid payload: {payload.name}")
-        if path.stat().st_size != payload.size_bytes:
-            raise ValueError(f"Payload size mismatch: {payload.name}")
-        if digest_file(path) != payload.sha256:
-            raise ValueError(f"Payload checksum mismatch: {payload.name}")
+        check_payload(directory, payload)
     budget = manifest.payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES
     if manifest.native_size_budget_bytes != budget or budget >= RELEASE_ASSET_LIMIT:
         raise ValueError("Native package exceeds the GitHub Releases asset budget")
@@ -178,6 +173,34 @@ def verify_payloads(directory: Path, expected: Compatibility) -> Manifest:
     if manifest.data_revision != revision:
         raise ValueError("Data revision mismatch")
     return manifest
+
+
+def check_payload(directory: Path, payload: Payload) -> Path:
+    path = directory / payload.name
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Invalid payload: {payload.name}")
+    if path.stat().st_size != payload.size_bytes:
+        raise ValueError(f"Payload size mismatch: {payload.name}")
+    if digest_file(path) != payload.sha256:
+        raise ValueError(f"Payload checksum mismatch: {payload.name}")
+    return path
+
+
+def frozen_mongo_archive(directory: Path) -> Path:
+    """Check a certified input mirror without requiring its old SQL or runtime."""
+    manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
+    if manifest.format_version != 1:
+        raise ValueError("Unsupported source snapshot format")
+    expected = compatibility()
+    if (
+        manifest.compatibility.source_parser != expected.source_parser
+        or manifest.compatibility.mongo_major != expected.mongo_major
+    ):
+        raise ValueError("Source snapshot is incompatible with the Mongo mirror")
+    require_validated(manifest)
+    if [payload.name for payload in manifest.payloads] != list(PAYLOAD_NAMES):
+        raise ValueError("Unexpected source snapshot payload names")
+    return check_payload(directory, manifest.payloads[0])
 
 
 def require_validated(manifest: Manifest) -> None:
@@ -360,18 +383,7 @@ class Builder:
                     time.sleep(1)
             else:
                 raise RuntimeError(f"Database not ready: {name}")
-        addresses = [
-            self.run(
-                [
-                    "docker",
-                    "inspect",
-                    "--format",
-                    "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
-                    name,
-                ]
-            )
-            for name in (mongo, postgres)
-        ]
+        addresses = [self.database_address(name) for name in (mongo, postgres)]
         # Explicit settings prevent a local .env from redirecting a build or
         # introducing machine-dependent cache paths, modules or FCA selection.
         env = {
@@ -390,6 +402,17 @@ class Builder:
             B3_CACHE_DIR=str(self.work / "absent-b3"),
         )
         return mongo, postgres, env
+
+    def database_address(self, name: str) -> str:
+        return self.run(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                name,
+            ]
+        )
 
     def clone_public(self, source: str, database: str, target: str) -> None:
         # fsyncLock blocks every writer, including ones outside Smaug. It is
@@ -698,16 +721,20 @@ class Builder:
             "disk_sample_interval_seconds": 1,
         }
 
-    def _import(self, mongo: str, postgres: str, directory: Path) -> None:
+    def restore_mongo_archive(self, mongo: str, archive: Path) -> None:
+        restore_tool = shutil.which("mongorestore")
+        command = (
+            [restore_tool, "--uri", f"mongodb://{self.database_address(mongo)}:27017"]
+            if restore_tool is not None
+            else ["docker", "exec", "-i", mongo, "mongorestore"]
+        )
         with subprocess.Popen(
             [
-                "docker",
-                "exec",
-                "-i",
-                mongo,
-                "mongorestore",
+                *command,
                 "--archive",
                 "--stopOnError",
+                "--numInsertionWorkersPerCollection=4",
+                *(f"--nsInclude=smaug.{name}" for name in MONGO_COLLECTIONS),
             ],
             stdin=subprocess.PIPE,
             stdout=self.log,
@@ -715,11 +742,14 @@ class Builder:
         ) as restore:
             assert restore.stdin is not None
             try:
-                extract_archive(directory / PAYLOAD_NAMES[0], restore.stdin)
+                extract_archive(archive, restore.stdin)
             finally:
                 restore.stdin.close()
             if restore.wait() != 0:
                 raise RuntimeError("Mongo logical restore failed")
+
+    def _import(self, mongo: str, postgres: str, directory: Path) -> None:
+        self.restore_mongo_archive(mongo, directory / PAYLOAD_NAMES[0])
         self.stream(
             [
                 "docker",
@@ -767,10 +797,17 @@ def build(args: argparse.Namespace) -> None:
     as_of = datetime.fromisoformat(args.as_of)
     if as_of.tzinfo is None:
         raise ValueError("--as-of must include a timezone")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.source_container):
+    if args.source_container and not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.source_container
+    ):
         raise ValueError("Invalid source container")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.source_database):
         raise ValueError("Invalid source database")
+    archive = (
+        frozen_mongo_archive(args.source_snapshot)
+        if args.source_snapshot is not None
+        else None
+    )
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     work = output.parent / (output.name + "-validation")
@@ -778,8 +815,13 @@ def build(args: argparse.Namespace) -> None:
     builder = Builder(work)
     with builder.resources():
         mongo, postgres, env = builder.databases("build")
-        print("Copying public source collections into clean databases", flush=True)
-        builder.clone_public(args.source_container, args.source_database, mongo)
+        if archive is not None:
+            print("Restoring frozen source directly into the build MongoDB", flush=True)
+            builder.restore_mongo_archive(mongo, archive)
+            builder.sanitize(mongo)
+        else:
+            print("Copying public source collections into clean databases", flush=True)
+            builder.clone_public(args.source_container, args.source_database, mongo)
         builder.command(["-m", "alembic", "upgrade", "head"], env, "migrations.log")
         print("Computing the complete universe offline", flush=True)
         builder.command(
@@ -937,7 +979,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("build")
-    create.add_argument("--source-container", required=True)
+    source = create.add_mutually_exclusive_group(required=True)
+    source.add_argument("--source-container")
+    source.add_argument(
+        "--source-snapshot",
+        type=Path,
+        help="Restore the MongoDB archive from a previously certified directory",
+    )
     create.add_argument("--source-database", default="smaug")
     create.add_argument("--output", type=Path, required=True)
     create.add_argument("--as-of", required=True)
