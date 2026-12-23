@@ -61,6 +61,13 @@ func bootstrapRelease() string {
 	return "latest"
 }
 
+func olderRelease(candidate, current string) bool {
+	// The date prefix is YYYY.MM.DD; the commit hash does not order same-day builds.
+	candidateDate, _, _ := strings.Cut(candidate, "-")
+	currentDate, _, _ := strings.Cut(current, "-")
+	return candidateDate < currentDate
+}
+
 func (m *Manager) recoverInitialInstall(source, edition string) (Manifest, error) {
 	var pending Pending
 	var release Manifest
@@ -182,7 +189,7 @@ func (m *Manager) notifyUpgrade() {
 		cached = notice{time.Now(), release.Version}
 		_ = writeJSON(m.file("upgrade-check.json"), cached)
 	}
-	if cached.Version != "" && cached.Version != m.State.Version {
+	if cached.Version != "" && cached.Version != m.State.Version && !olderRelease(cached.Version, m.State.Version) {
 		fmt.Fprintln(os.Stderr, "Atualização disponível:", cached.Version, "— execute smaug upgrade.")
 	}
 }
