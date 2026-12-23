@@ -70,6 +70,8 @@ Always restate the stack before proposing architecture or dependencies.
 - GitHub issues — what is left. A follow-up lives here, never in prose.
 - Pull requests and Git history preserve why implemented behavior changed.
 - The `AGENTS.md` hierarchy contains only durable engineering rules.
+- Do not make assumptions. Base every response on concrete evidence. Be
+  prepared to provide proof of your claims if asked.
 
 ### Design rule for indicator changes
 
