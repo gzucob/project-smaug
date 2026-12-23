@@ -122,6 +122,13 @@ uv run python scripts/distribution_snapshot.py validate \
 O diretório `--work` deve ser novo. A verificação de integridade e compatibilidade
 precede a criação dos bancos de restauração.
 
+Se a entrada já é um snapshot certificado, use `build --source-snapshot
+<diretório>` no lugar de `--source-container`. A ferramenta verifica e restaura
+somente o dump MongoDB de entrada diretamente no banco de construção. O
+PostgreSQL é calculado com o checkout atual e o novo par passa pela mesma
+certificação. Esse caminho só exige compatibilidade do espelho bruto (versão
+do parser e major do MongoDB); o código e o schema do SQL podem ter mudado.
+
 Quando `mongorestore` está no `PATH` do ambiente Linux que executa a ferramenta,
 a restauração usa a conexão direta ao MongoDB descartável pela rede privada
 do Docker. Caso contrário, usa `docker exec`. Ambos os caminhos usam quatro

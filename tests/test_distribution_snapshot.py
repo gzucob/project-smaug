@@ -187,6 +187,40 @@ def test_refuses_arbitrary_payload_paths(tmp_path: Path) -> None:
         snapshot.verify_payloads(tmp_path, expected)
 
 
+def test_frozen_source_uses_only_certified_mongo_across_runtime_revisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = make_snapshot(tmp_path)
+    current = original.model_copy(
+        update={"code_sha256": "e" * 64, "alembic_revision": "0050"}
+    )
+    monkeypatch.setattr(snapshot, "compatibility", lambda: current)
+    mutate_manifest(
+        tmp_path,
+        "validation",
+        {
+            "restore_verified": True,
+            "restored_offline_recomputation_equivalent": True,
+            "doctor_exit_status": 0,
+            "restored_offline_doctor_exit_status": 0,
+        },
+    )
+    mongo, sql = (tmp_path / name for name in snapshot.PAYLOAD_NAMES)
+    sql.unlink()
+    assert snapshot.frozen_mongo_archive(tmp_path) == mongo
+
+    monkeypatch.setattr(
+        snapshot, "compatibility", lambda: current.model_copy(update={"mongo_major": 9})
+    )
+    with pytest.raises(ValueError, match="incompatible with the Mongo mirror"):
+        snapshot.frozen_mongo_archive(tmp_path)
+
+    monkeypatch.setattr(snapshot, "compatibility", lambda: current)
+    mongo.write_bytes(b"broken")
+    with pytest.raises(ValueError, match="Payload size mismatch"):
+        snapshot.frozen_mongo_archive(tmp_path)
+
+
 def test_integrity_failure_never_opens_restore_target(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
