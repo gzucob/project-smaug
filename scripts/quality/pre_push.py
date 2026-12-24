@@ -1,4 +1,4 @@
-"""Run the staged-source pre-commit quality gate."""
+"""Run the local pre-push quality gate."""
 
 import os
 import shutil
@@ -40,44 +40,11 @@ def check_go() -> bool:
         )
 
 
-def staged_sources() -> bool:
-    """Keep unstaged source or test changes out of the measurement."""
-    paths = [
-        "src",
-        "tests",
-        "scripts",
-        "alembic",
-        "frontend",
-        "website",
-        "installer",
-        "pyproject.toml",
-        "uv.lock",
-        "alembic.ini",
-        ".importlinter",
-        ".githooks",
-    ]
-    diff = subprocess.run(
-        ["git", "diff", "--exit-code", "--quiet", "--", *paths],
-        cwd=ROOT,
-        check=False,
-    )
-    untracked = subprocess.check_output(
-        ["git", "ls-files", "--others", "--exclude-standard", "--", *paths],
-        cwd=ROOT,
-    )
-    if diff.returncode != 0 or untracked:
-        print("Stage or set aside unstaged source and test changes before committing.")
-        return False
-    return True
-
-
 def main() -> int:
     """Require successful suites and report per-file coverage for review."""
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if npm is None:
-        print("Install Node.js 24 with npm to run the pre-commit gate.")
-        return 1
-    if not staged_sources():
+        print("Install Node.js 24 with npm to run the pre-push gate.")
         return 1
     commands = [
         (

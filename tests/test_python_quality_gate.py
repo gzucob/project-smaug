@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from coverage import Coverage, CoverageData
-from scripts.quality import pre_commit, python_coverage, python_gate
+from scripts.quality import pre_push, python_coverage, python_gate
 
 
 @pytest.mark.parametrize("failure", [0, 1])
@@ -47,7 +47,7 @@ def test_quality_gate_always_cleans_its_disposable_databases(
         ("", False, 1),
     ],
 )
-def test_commit_requires_success_from_every_suite(
+def test_push_requires_success_from_every_suite(
     failed_script: str,
     go_passed: bool,
     expected: int,
@@ -63,41 +63,20 @@ def test_commit_requires_success_from_every_suite(
         observed.append(command)
         return subprocess.CompletedProcess(command, int(failed_script in command))
 
-    monkeypatch.setattr(pre_commit.shutil, "which", lambda _: "npm")
-    monkeypatch.setattr(pre_commit, "staged_sources", lambda: True)
-    monkeypatch.setattr(pre_commit, "check_go", lambda: go_passed)
+    monkeypatch.setattr(pre_push.shutil, "which", lambda _: "npm")
+    monkeypatch.setattr(pre_push, "check_go", lambda: go_passed)
     monkeypatch.setattr(subprocess, "run", run)
 
-    assert pre_commit.main() == expected
-    assert ["node", "scripts/quality/js_coverage.mjs"] in observed
-    assert ["go", "vet", "./..."] in observed
-
-
-@pytest.mark.parametrize(
-    ("unstaged", "untracked", "expected"),
-    [(0, b"", True), (1, b"", False), (0, b"scripts/new.py\n", False)],
-)
-def test_gate_only_measures_staged_sources(
-    unstaged: int, untracked: bytes, expected: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def compare(
-        command: list[str], *, cwd: Path, check: bool
-    ) -> subprocess.CompletedProcess[str]:
-        assert cwd == pre_commit.ROOT
-        assert not check
-        assert command[:2] == ["git", "diff"]
-        assert "tests" in command
-        return subprocess.CompletedProcess(command, unstaged)
-
-    def inventory(command: list[str], *, cwd: Path) -> bytes:
-        assert cwd == pre_commit.ROOT
-        assert command[:3] == ["git", "ls-files", "--others"]
-        assert "scripts" in command
-        return untracked
-
-    monkeypatch.setattr(subprocess, "run", compare)
-    monkeypatch.setattr(subprocess, "check_output", inventory)
-    assert pre_commit.staged_sources() is expected
+    assert pre_push.main() == expected
+    assert observed == [
+        [sys.executable, "scripts/quality/python_gate.py", "--coverage"],
+        ["npm", "run", "typecheck"],
+        ["npm", "run", "build"],
+        ["npm", "run", "build"],
+        ["node", "scripts/quality/js_coverage.mjs"],
+        ["go", "vet", "./..."],
+        [sys.executable, "scripts/quality/verify_launchers.py"],
+    ]
 
 
 @pytest.mark.parametrize(("test_status", "coverage_status"), [(0, 0), (0, 1), (1, 0)])
@@ -107,7 +86,7 @@ def test_go_gate_checks_tests_before_coverage(
     def run(
         command: list[str], *, cwd: Path, check: bool, **kwargs: object
     ) -> subprocess.CompletedProcess[str]:
-        assert cwd == pre_commit.INSTALLER
+        assert cwd == pre_push.INSTALLER
         assert not check
         if command[1] == "test":
             assert "-coverpkg=./..." in command
@@ -119,19 +98,19 @@ def test_go_gate_checks_tests_before_coverage(
 
     def inventory(command: list[str], *, cwd: Path, text: bool) -> str:
         assert test_status == 0
-        assert cwd == pre_commit.INSTALLER
+        assert cwd == pre_push.INSTALLER
         assert text
         assert command[:2] == ["go", "list"]
         return "example/main.go\t/path/main.go\n"
 
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(subprocess, "check_output", inventory)
-    assert pre_commit.check_go() is (test_status == coverage_status == 0)
+    assert pre_push.check_go() is (test_status == coverage_status == 0)
 
 
 def test_gate_reports_missing_npm(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pre_commit.shutil, "which", lambda _: None)
-    assert pre_commit.main() == 1
+    monkeypatch.setattr(pre_push.shutil, "which", lambda _: None)
+    assert pre_push.main() == 1
 
 
 def test_python_coverage_reports_partial_and_unloaded_sources_without_failing(
