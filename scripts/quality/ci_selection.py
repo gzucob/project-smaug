@@ -104,7 +104,7 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             "scripts/ingest_reps.sh",
             "scripts/profile_analysis.py",
             "scripts/quality/compose.yaml",
-            "scripts/quality/pre_commit.py",
+            "scripts/quality/pre_push.py",
             "scripts/quality/python_coverage.py",
             "scripts/quality/python_gate.py",
             "scripts/quality/restore_release.sh",

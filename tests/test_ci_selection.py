@@ -28,6 +28,7 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         (["src/smaug/analysis/domain/calculator.py"], {"quality"}, False),
         (["src/smaug/analysis/infrastructure/sql_repository.py"], {"quality"}, False),
         (["pyproject.toml", "uv.lock"], {"quality"}, False),
+        (["scripts/quality/pre_push.py"], {"quality"}, False),
         (["frontend/src/components/TickerCard.tsx"], {"frontend"}, False),
         (["website/src/App.tsx"], {"website"}, False),
         (["installer/gui_test.go"], {"manager", "manager-source"}, False),
