@@ -12,7 +12,9 @@ import json
 import platform
 import plistlib
 import subprocess
+import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -60,6 +62,20 @@ def verify_payload(path: Path) -> None:
                 raise ValueError("Embedded PostgreSQL dump checksum mismatch")
 
 
+def verify_disk_image(image: Path) -> None:
+    """Retry only transient resource contention when opening a DMG on macOS."""
+    command = ["hdiutil", "verify", str(image)]
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True, check=False)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    if result.returncode and "Resource temporarily unavailable" in result.stderr:
+        print(f"Retrying verification of {image.name} in 3 seconds", flush=True)
+        time.sleep(3)
+        subprocess.run(command, check=True)
+    else:
+        result.check_returncode()
+
+
 def verify_macos(
     output: Path, architectures: tuple[str, ...], *, prepared: bool
 ) -> None:
@@ -69,7 +85,7 @@ def verify_macos(
         for arch in architectures:
             image = output / f"{prefix}-macos-{arch}.dmg"
             verify_checksum(image)
-            subprocess.run(["hdiutil", "verify", str(image)], check=True)
+            verify_disk_image(image)
             with tempfile.TemporaryDirectory(prefix="smaug-dmg-verify-") as temporary:
                 mount = Path(temporary) / "mounted"
                 mount.mkdir()

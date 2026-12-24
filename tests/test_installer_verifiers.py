@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import pytest
@@ -166,6 +167,56 @@ def test_native_jobs_receive_only_the_pinned_snapshot_subset() -> None:
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         assert commands.count("gh run download") == int(job is build)
         assert '--manifest-sha256 "$MANIFEST_SHA256"' in commands
+
+
+@pytest.mark.parametrize(
+    ("error", "retry"),
+    [
+        ("", False),
+        ("invalid checksum", False),
+        ("Resource temporarily unavailable", True),
+    ],
+)
+def test_disk_image_verification_retries_only_temporary_contention(
+    error: str, retry: bool
+) -> None:
+    image = Path("installer.dmg")
+    command = ["hdiutil", "verify", str(image)]
+    first = subprocess.CompletedProcess(command, int(bool(error)), stderr=error)
+    with (
+        patch.object(subprocess, "run", return_value=first) as run,
+        patch.object(verify_desktop.time, "sleep") as sleep,
+    ):
+        if error and not retry:
+            with pytest.raises(subprocess.CalledProcessError):
+                verify_desktop.verify_disk_image(image)
+        else:
+            verify_desktop.verify_disk_image(image)
+        assert run.call_count == 1 + int(retry)
+        if retry:
+            sleep.assert_called_once_with(3)
+            run.assert_called_with(command, check=True)
+        else:
+            sleep.assert_not_called()
+
+
+def test_persistent_disk_image_contention_still_fails() -> None:
+    image = Path("installer.dmg")
+    command = ["hdiutil", "verify", str(image)]
+    busy = subprocess.CompletedProcess(
+        command, 1, stderr="Resource temporarily unavailable"
+    )
+    with (
+        patch.object(
+            subprocess,
+            "run",
+            side_effect=[busy, subprocess.CalledProcessError(1, command)],
+        ) as run,
+        patch.object(verify_desktop.time, "sleep"),
+        pytest.raises(subprocess.CalledProcessError),
+    ):
+        verify_desktop.verify_disk_image(image)
+    assert run.call_count == 2
 
 
 def test_desktop_verifier_checks_both_release_and_embedded_snapshot_digests(
