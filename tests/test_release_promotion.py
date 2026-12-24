@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/quality/select_promotion.sh"
 ROLLBACK = SCRIPT.with_name("restore_release.sh")
@@ -238,3 +239,42 @@ def test_rollback_preserves_the_previous_channel(
     assert (
         log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     ) == edits
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Promotion executes in Bash")
+@pytest.mark.parametrize(
+    ("mode", "regressions", "approval", "packages", "allowed"),
+    [
+        ("release", "success", "skipped", "success", True),
+        ("release", "success", "skipped", "skipped", False),
+        ("release", "failure", "skipped", "success", False),
+        ("release", "success", "success", "success", False),
+        ("no-release", "success", "success", "skipped", True),
+        ("no-release", "success", "skipped", "skipped", False),
+        ("no-release", "success", "success", "success", False),
+        ("no-release", "cancelled", "success", "skipped", False),
+    ],
+)
+def test_main_promotion_requires_the_selected_checks(
+    mode: str, regressions: str, approval: str, packages: str, allowed: bool
+) -> None:
+    workflow = SCRIPT.parents[2] / ".github/workflows/promotion.yml"
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    assert jobs["approval"]["environment"] == "main-no-release"
+    assert jobs["packages"]["uses"] == "./.github/workflows/release-candidate.yml"
+    assert "with" not in jobs["packages"]  # Full release defaults, no preview inputs.
+    gate = jobs["gate"]
+    assert gate["name"] == "Main promotion"
+    result = subprocess.run(
+        ["bash", "-c", gate["steps"][0]["run"]],
+        env={
+            **os.environ,
+            "INTENT": "success",
+            "MODE": mode,
+            "REGRESSIONS": regressions,
+            "APPROVAL": approval,
+            "PACKAGES": packages,
+        },
+        check=False,
+    )
+    assert (result.returncode == 0) is allowed

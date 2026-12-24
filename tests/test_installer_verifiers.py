@@ -114,6 +114,34 @@ def test_preview_artifacts_are_disjoint_and_release_names_remain_stable() -> Non
         assert upload["with"]["path"] == f"dist/installers/{prefix}*"
 
 
+def test_native_runtimes_and_published_upgrades_have_separate_consumers() -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
+    uploads = {
+        step["with"]["name"]: step
+        for step in jobs["build"]["steps"]
+        if step.get("uses") == "actions/upload-artifact@v4"
+    }
+    runtime = uploads["native-runtime"]
+    assert "if" not in runtime
+    assert set(runtime["with"]["path"].splitlines()) == {
+        "dist/installers/backend/",
+        "dist/installers/full/",
+    }
+    downloads = {
+        step["with"]["name"]
+        for step in jobs["native"]["steps"]
+        if step.get("uses") == "actions/download-artifact@v4"
+    }
+    assert downloads == {"native-runtime", "native-snapshot"}
+    publication = uploads["installer-runtime"]
+    assert publication["if"] == "${{ !inputs.test_only }}"
+    paths = publication["with"]["path"].splitlines()
+    for edition in ("backend", "full"):
+        assert f"dist/installers/{edition}/manifest.json" in paths
+        for extension in ("zip", "tar.gz"):
+            assert f"dist/installers/smaug-{edition}-*.{extension}*" in paths
+
+
 def test_native_jobs_receive_only_the_pinned_snapshot_subset() -> None:
     jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
     build = jobs["build"]

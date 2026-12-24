@@ -206,14 +206,26 @@ jobs:
           overwrite: true
       - uses: actions/upload-artifact@v4
         with:
-          name: installer-runtime
+          name: native-runtime
           path: |
             dist/installers/backend/
             dist/installers/full/
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+      # The publisher checks the two manifests and uploads only the archives.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.test_only }}
+        with:
+          name: installer-runtime
+          path: |
+            dist/installers/backend/manifest.json
+            dist/installers/full/manifest.json
             dist/installers/smaug-backend-*.zip*
             dist/installers/smaug-full-*.zip*
             dist/installers/smaug-backend-*.tar.gz*
             dist/installers/smaug-full-*.tar.gz*
+          compression-level: 0
           retention-days: 7
           if-no-files-found: error
           overwrite: true
@@ -240,7 +252,7 @@ jobs:
           ref: ${{ env.RELEASE_COMMIT }}
       - uses: actions/download-artifact@v4
         with:
-          name: installer-runtime
+          name: native-runtime
           path: dist/installers
       - uses: actions/download-artifact@v4
         with:
