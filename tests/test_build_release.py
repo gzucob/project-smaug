@@ -185,6 +185,55 @@ def test_release_build_preserves_contract_and_platform_payloads(
         build_release.check_native_size(output / "smaug-installer-arm64.exe")
 
 
+def test_selective_build_reuses_output_without_inheriting_other_targets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = argparse.Namespace(
+        version=VERSION,
+        commit=COMMIT,
+        backend=BACKEND,
+        frontend=FRONTEND,
+        test_runtime=False,
+        system="windows",
+        arch="amd64",
+    )
+
+    def compile_go(cmd: list[str], **_kwargs: object) -> None:
+        assert cmd[:2] == ["go", "build"]
+        destination = Path(cmd[cmd.index("-o") + 1])
+        destination.write_bytes(b"preview" if args.test_runtime else b"original")
+
+    monkeypatch.setattr(subprocess, "run", compile_go)
+    build_release.build_runtime(args, tmp_path, None)
+    assert (tmp_path / "full" / "smaugctl-linux-arm64").is_file()
+    # A previous version kept compiler outputs in this shared directory.
+    legacy = tmp_path / "binaries"
+    legacy.mkdir(exist_ok=True)
+    (legacy / "smaugctl-darwin-amd64").write_bytes(b"old")
+    args.test_runtime = True
+    build_release.build_runtime(args, tmp_path, None)
+    expected = {"smaugctl-windows-amd64.exe", "smaug-desktop-windows-amd64.exe"}
+    for edition in build_release.EDITIONS:
+        bundle = tmp_path / edition
+        manifest = json.loads((bundle / "manifest.json").read_text())
+        assert {p.name for p in bundle.glob("smaug*")} == expected
+        assert {
+            name for name in manifest["files"] if name.startswith("smaug")
+        } == expected
+        for name in expected:
+            assert (bundle / name).read_bytes() == b"preview"
+        checksums = (bundle / "checksums.txt").read_text()
+        assert "smaugctl-linux" not in checksums
+        assert "smaugctl-darwin" not in checksums
+    assert (legacy / "smaugctl-darwin-amd64").read_bytes() == b"old"
+    unrelated = tmp_path / "full" / "notes.txt"
+    unrelated.write_text("keep")
+    with pytest.raises(ValueError, match="Unexpected files"):
+        build_release.build_runtime(args, tmp_path, None)
+    assert unrelated.read_text() == "keep"
+    assert not list(tmp_path.glob(".runtime-*"))
+
+
 def test_release_cli_selects_runtime_or_one_native_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

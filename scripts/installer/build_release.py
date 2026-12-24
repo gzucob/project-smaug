@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -150,53 +151,88 @@ def build() -> None:
 def build_runtime(
     args: argparse.Namespace, output: Path, contract: dict[str, str | int] | None
 ) -> None:
-    binaries = output / "binaries"
-    binaries.mkdir(exist_ok=True)
-    targets = TARGETS
-    if args.test_runtime and args.system:
-        targets = [(args.system, args.arch)]
-    for system, arch in targets:
-        name = f"smaugctl-{system}-{arch}" + (".exe" if system == "windows" else "")
-        subprocess.run(
-            [
-                "go",
-                "build",
-                "-trimpath",
-                "-ldflags=-s -w",
-                "-o",
-                str(binaries / name),
-                ".",
-            ],
-            cwd=ROOT / "installer",
-            env={**os.environ, "GOOS": system, "GOARCH": arch, "CGO_ENABLED": "0"},
-            check=True,
-        )
+    """Compile in isolation and publish only files for this invocation's targets."""
+    with tempfile.TemporaryDirectory(dir=output, prefix=".runtime-") as scratch:
+        _assemble_runtime(args, output, contract, Path(scratch))
+
+
+def _assemble_runtime(
+    args: argparse.Namespace,
+    output: Path,
+    contract: dict[str, str | int] | None,
+    scratch: Path,
+) -> None:
+    binaries: list[Path] = []
+    stale: set[str] = set()
+    for system, arch in TARGETS:
+        suffix = ".exe" if system == "windows" else ""
+        programs = {f"smaugctl-{system}-{arch}{suffix}": "-s -w"}
         if system == "windows":
+            programs[f"smaug-desktop-windows-{arch}.exe"] = (
+                "-s -w -H=windowsgui -X main.guiBuild=true"
+            )
+        if (
+            args.test_runtime
+            and args.system
+            and (system, arch) != (args.system, args.arch)
+        ):
+            stale.update(programs)
+            continue
+        for name, flags in programs.items():
+            binary = scratch / name
             subprocess.run(
                 [
                     "go",
                     "build",
                     "-trimpath",
-                    "-ldflags=-s -w -H=windowsgui -X main.guiBuild=true",
+                    f"-ldflags={flags}",
                     "-o",
-                    str(binaries / f"smaug-desktop-windows-{arch}.exe"),
+                    str(binary),
                     ".",
                 ],
                 cwd=ROOT / "installer",
                 env={**os.environ, "GOOS": system, "GOARCH": arch, "CGO_ENABLED": "0"},
                 check=True,
             )
+            binaries.append(binary)
     images = json.loads((ROOT / "installer" / "images.json").read_text())
     images.update(backend=args.backend, frontend=args.frontend)
     heads = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini"))).get_heads()
     if len(heads) != 1:
         raise ValueError("release requires exactly one Alembic head")
+    resources = ("compose.yaml", "install.sh", "install.ps1")
+    current = {
+        *(path.name for path in binaries),
+        *resources,
+        "LICENSE",
+        "edition.txt",
+        "SETUP.md",
+        "manifest.json",
+        "checksums.txt",
+    }
+    # Check both destinations before replacing any previous build products.
     for edition in EDITIONS:
         bundle = output / edition
         bundle.mkdir(exist_ok=True)
-        for path in binaries.iterdir():
+        if (
+            bundle.is_symlink()
+            or bundle.is_junction()
+            or any(
+                (path.name not in current and path.name not in stale)
+                or path.is_symlink()
+                or not path.is_file()
+                for path in bundle.iterdir()
+            )
+        ):
+            raise ValueError(f"Unexpected files in runtime bundle: {bundle}")
+    for edition in EDITIONS:
+        bundle = output / edition
+        files = [bundle / name for name in sorted(current)]
+        for name in stale:
+            (bundle / name).unlink(missing_ok=True)
+        for path in binaries:
             shutil.copy2(path, bundle / path.name)
-        for name in ("compose.yaml", "install.sh", "install.ps1"):
+        for name in resources:
             shutil.copy2(ROOT / "installer" / name, bundle / name)
         shutil.copy2(ROOT / "LICENSE", bundle / "LICENSE")
         (bundle / "edition.txt").write_text(edition + "\n")
@@ -211,7 +247,7 @@ def build_runtime(
             "images": images,
             "files": {
                 path.name: sha256(path)
-                for path in sorted(bundle.iterdir())
+                for path in files
                 if path.name not in {"manifest.json", "checksums.txt"}
                 and (contract is None or path.name not in {"edition.txt", "SETUP.md"})
             },
@@ -222,7 +258,7 @@ def build_runtime(
         (bundle / "checksums.txt").write_text(
             "".join(
                 f"{sha256(path)}  {path.name}\n"
-                for path in sorted(bundle.iterdir())
+                for path in files
                 if path.name != "checksums.txt"
             )
         )
@@ -231,11 +267,11 @@ def build_runtime(
         archive_name = f"smaug-{edition}-{args.version}"
         archive = output / f"{archive_name}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
-            for path in sorted(bundle.iterdir()):
+            for path in files:
                 zipped.write(path, path.name)
         tar_path = output / f"{archive_name}.tar.gz"
         with tarfile.open(tar_path, "w:gz") as tar:
-            for path in sorted(bundle.iterdir()):
+            for path in files:
                 tar.add(path, arcname=path.name)
         for path in (archive, tar_path):
             path.with_name(path.name + ".sha256").write_text(
