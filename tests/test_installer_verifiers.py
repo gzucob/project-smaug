@@ -52,7 +52,12 @@ def test_manual_installer_dispatch_uses_only_the_selected_targets(
     output = tmp_path / "output"
     result = subprocess.run(
         ["bash", "-e", "-o", "pipefail", "-c", step],
-        env={**os.environ, "TARGET": target, "GITHUB_OUTPUT": str(output)},
+        env={
+            **os.environ,
+            "TARGET": target,
+            "TEST_ONLY": "true",
+            "GITHUB_OUTPUT": str(output),
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -62,7 +67,13 @@ def test_manual_installer_dispatch_uses_only_the_selected_targets(
         assert not output.exists()
         return
     assert result.returncode == 0, result.stderr
-    matrix = json.loads(output.read_text(encoding="utf-8").removeprefix("matrix="))
+    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    matrix = json.loads(outputs["matrix"])
+    assert outputs["platforms"] == (
+        "linux/amd64,linux/arm64"
+        if target == "all"
+        else f"linux/{target.split('-')[1]}"
+    )
     assert len(matrix["include"]) == count
     if count == 1:
         entry = matrix["include"][0]
@@ -75,6 +86,32 @@ def test_manual_installer_dispatch_uses_only_the_selected_targets(
         assert {entry["target"] for entry in matrix["include"]} == set(choices) - {
             "all"
         }
+
+
+def test_preview_artifacts_are_disjoint_and_release_names_remain_stable() -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
+    build = jobs["build"]["steps"]
+    images = [step for step in build if "platforms" in step.get("with", {})]
+    assert {step["id"] for step in images} == {"frontend", "backend"}
+    for step in images:
+        assert step["with"]["platforms"] == "${{ needs.targets.outputs.platforms }}"
+    uploads = {
+        step["with"]["name"]: step
+        for step in build + jobs["native"]["steps"]
+        if step.get("uses") == "actions/upload-artifact@v4"
+    }
+    for name in (
+        "installer-mongo-snapshot",
+        "native-${{ matrix.system }}-${{ matrix.arch }}",
+    ):
+        assert uploads[name]["if"] == "${{ !inputs.test_only }}"
+    for edition, prefix in [
+        ("backend", "smaug-backend-installer"),
+        ("full", "smaug-installer"),
+    ]:
+        upload = uploads["native-${{ matrix.target }}-" + edition]
+        assert upload["if"] == "inputs.test_only"
+        assert upload["with"]["path"] == f"dist/installers/{prefix}*"
 
 
 def test_desktop_verifier_checks_both_release_and_embedded_snapshot_digests(

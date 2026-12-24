@@ -75,7 +75,11 @@ def test_release_build_preserves_contract_and_platform_payloads(
     assert contract["mongo_image"] == "mongo@sha256:" + "b" * 64
 
     args = argparse.Namespace(
-        version=VERSION, commit=COMMIT, backend=BACKEND, frontend=FRONTEND
+        version=VERSION,
+        commit=COMMIT,
+        backend=BACKEND,
+        frontend=FRONTEND,
+        test_runtime=False,
     )
     build_release.build_runtime(args, output, contract)
     assert {(system, arch) for system, arch, _ in builds} == set(build_release.TARGETS)
@@ -96,6 +100,23 @@ def test_release_build_preserves_contract_and_platform_payloads(
         with tarfile.open(output / f"{stem}.tar.gz") as tar:
             assert "mongo.archive.xz" not in tar.getnames()
             assert "SETUP.md" in tar.getnames()
+
+    builds.clear()
+    preview = tmp_path / "preview"
+    preview.mkdir()
+    preview_args = argparse.Namespace(**vars(args))
+    preview_args.test_runtime = True
+    preview_args.system = "windows"
+    preview_args.arch = "amd64"
+    build_release.build_runtime(preview_args, preview, contract)
+    assert [(system, arch) for system, arch, _ in builds] == [("windows", "amd64")] * 2
+    assert not list(preview.glob("smaug-*"))
+    for edition in build_release.EDITIONS:
+        files = json.loads((preview / edition / "manifest.json").read_text())["files"]
+        assert {name for name in files if name.startswith("smaug")} == {
+            "smaugctl-windows-amd64.exe",
+            "smaug-desktop-windows-amd64.exe",
+        }
 
     def linux_package(*_args: object, **options: object) -> Path:
         assert options["prepared"] is True
@@ -191,6 +212,8 @@ def test_release_cli_selects_runtime_or_one_native_target(
 
     for invalid in (
         [*argv, "--native-only"],
+        [*argv, "--test-runtime"],
+        [*argv, "--test-runtime", "--runtime-only", "--system", "linux"],
         [*argv, "--version", "latest"],
         [*argv, "--commit", "d" * 40],
         [*argv, "--frontend", "frontend:latest"],

@@ -80,6 +80,11 @@ def build() -> None:
     parser.add_argument("--output", type=Path, default=ROOT / "dist" / "installers")
     parser.add_argument("--snapshot", type=Path)
     parser.add_argument("--test-fixture", action="store_true")
+    parser.add_argument(
+        "--test-runtime",
+        action="store_true",
+        help="Build only the runtime files consumed by test installers",
+    )
     parser.add_argument("--runtime-only", action="store_true")
     parser.add_argument("--native-only", action="store_true")
     parser.add_argument("--system", choices=("linux", "darwin", "windows"))
@@ -99,6 +104,10 @@ def build() -> None:
     if args.native_only and (args.runtime_only or not args.system or not args.arch):
         parser.error("--native-only requires one --system and --arch")
     output: Path = args.output.resolve()
+    if args.test_runtime and (
+        not args.runtime_only or bool(args.system) != bool(args.arch)
+    ):
+        parser.error("--test-runtime requires --runtime-only and a full target or all")
     output.mkdir(parents=True, exist_ok=True)
     snapshot = args.snapshot.resolve() if args.snapshot else None
     contract = snapshot_contract(snapshot) if snapshot is not None else None
@@ -117,7 +126,10 @@ def build_runtime(
 ) -> None:
     binaries = output / "binaries"
     binaries.mkdir(exist_ok=True)
-    for system, arch in TARGETS:
+    targets = TARGETS
+    if args.test_runtime and args.system:
+        targets = [(args.system, args.arch)]
+    for system, arch in targets:
         name = f"smaugctl-{system}-{arch}" + (".exe" if system == "windows" else "")
         subprocess.run(
             [
@@ -188,6 +200,8 @@ def build_runtime(
                 if path.name != "checksums.txt"
             )
         )
+        if args.test_runtime:
+            continue
         archive_name = f"smaug-{edition}-{args.version}"
         archive = output / f"{archive_name}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
