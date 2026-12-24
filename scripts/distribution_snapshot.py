@@ -166,16 +166,30 @@ def verify_native_payload(
         "postgres.dump",
     }:
         raise ValueError("Unexpected files in native snapshot directory")
-    if digest_file(directory / "manifest.json") != manifest_sha256:
-        raise ValueError("Native manifest differs from the certified snapshot")
-    manifest = _read_manifest(directory, expected)
-    require_validated(manifest)
+    manifest = verify_manifest(directory, expected, manifest_sha256)
     check_payload(directory, manifest.payloads[1])
     return manifest
 
 
-def _read_manifest(directory: Path, expected: Compatibility) -> Manifest:
-    manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
+def verify_manifest(
+    directory: Path, expected: Compatibility, manifest_sha256: str
+) -> Manifest:
+    """Recheck the pinned certification without reading the database dumps."""
+    manifest = _read_manifest(directory, expected, manifest_sha256)
+    require_validated(manifest)
+    return manifest
+
+
+def _read_manifest(
+    directory: Path, expected: Compatibility, manifest_sha256: str | None = None
+) -> Manifest:
+    data = (directory / "manifest.json").read_bytes()
+    if (
+        manifest_sha256 is not None
+        and hashlib.sha256(data).hexdigest() != manifest_sha256
+    ):
+        raise ValueError("Manifest differs from the certified snapshot")
+    manifest = Manifest.model_validate_json(data)
     if manifest.format_version != 1:
         raise ValueError("Unsupported snapshot format")
     # A squash/release commit may change the Git ID without changing runtime code.
@@ -1013,9 +1027,10 @@ def main() -> None:
     create.add_argument("--as-of", required=True)
     verify = commands.add_parser("verify")
     verify.add_argument("directory", type=Path)
-    native = commands.add_parser("verify-native")
-    native.add_argument("directory", type=Path)
-    native.add_argument("--manifest-sha256", required=True)
+    for name in ("verify-native", "verify-manifest"):
+        pinned = commands.add_parser(name)
+        pinned.add_argument("directory", type=Path)
+        pinned.add_argument("--manifest-sha256", required=True)
     validate = commands.add_parser("validate")
     validate.add_argument("directory", type=Path)
     validate.add_argument("--work", type=Path, required=True)
@@ -1026,10 +1041,13 @@ def main() -> None:
         build(args)
     elif args.command == "validate":
         validate_candidate(args.directory, args.work)
-    elif args.command == "verify-native":
-        result = verify_native_payload(
-            args.directory, compatibility(), args.manifest_sha256
+    elif args.command in ("verify-native", "verify-manifest"):
+        verifier = (
+            verify_native_payload
+            if args.command == "verify-native"
+            else verify_manifest
         )
+        result = verifier(args.directory, compatibility(), args.manifest_sha256)
         print(result.data_revision)
     elif args.command == "verify":
         result = verify_payloads(args.directory, compatibility())

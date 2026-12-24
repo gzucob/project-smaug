@@ -59,6 +59,9 @@ def test_release_build_preserves_contract_and_platform_payloads(
             flags = next(arg for arg in cmd if arg.startswith("-ldflags="))
             builds.append((env["GOOS"], env["GOARCH"], flags))
             destination.write_bytes(b"fixture executable")
+        elif cmd[2] == "verify-manifest":
+            assert cmd[3:5] == [str(snapshot), "--manifest-sha256"]
+            checked.append("manifest")
         else:
             assert cmd[-2:] == ["verify", str(snapshot)]
             checked.append(str(snapshot))
@@ -138,7 +141,7 @@ def test_release_build_preserves_contract_and_platform_payloads(
     ]
     monkeypatch.setattr(sys, "argv", split)
     build_release.build()
-    assert len(checked) == 2  # Reuse the full verification in the shared job.
+    assert checked == [str(snapshot), str(snapshot), "manifest"]
     monkeypatch.setattr(sys, "argv", [*split, "--manifest-sha256", "0" * 64])
     with pytest.raises(ValueError, match="differs from the certified snapshot"):
         build_release.build()

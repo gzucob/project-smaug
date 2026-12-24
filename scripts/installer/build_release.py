@@ -36,13 +36,13 @@ def sha256(path: Path) -> str:
 
 
 def snapshot_contract(
-    directory: Path, manifest_sha256: str | None = None
+    directory: Path, manifest_sha256: str | None = None, *, runtime_only: bool = False
 ) -> dict[str, str | int]:
     """Require the full phase-5 certification and this checkout's compatibility."""
     options = ["verify", str(directory)]
     if manifest_sha256 is not None:
         options = [
-            "verify-native",
+            "verify-manifest" if runtime_only else "verify-native",
             str(directory),
             "--manifest-sha256",
             manifest_sha256,
@@ -134,14 +134,9 @@ def build() -> None:
     snapshot = args.snapshot.resolve() if args.snapshot else None
     contract = None
     if snapshot is not None:
-        if args.runtime_only and args.manifest_sha256 is not None:
-            # The shared job already verified both dumps before building images.
-            # Runtime bundles consume only the pinned manifest.
-            contract = _manifest_contract(
-                snapshot / "manifest.json", args.manifest_sha256
-            )
-        else:
-            contract = snapshot_contract(snapshot, args.manifest_sha256)
+        contract = snapshot_contract(
+            snapshot, args.manifest_sha256, runtime_only=args.runtime_only
+        )
     if not args.native_only:
         build_runtime(args, output, contract)
     if not args.runtime_only:

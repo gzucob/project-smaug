@@ -88,6 +88,55 @@ def test_release_commit_may_change_only_when_runtime_content_is_identical(
     assert snapshot.verify_payloads(tmp_path, released).coverage["facts"] == 1
 
 
+def test_runtime_rechecks_pinned_certification_without_opening_dumps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = make_snapshot(tmp_path)
+    for name in snapshot.PAYLOAD_NAMES:
+        (tmp_path / name).unlink()
+    manifest = tmp_path / "manifest.json"
+    monkeypatch.setattr(snapshot, "compatibility", lambda: expected)
+
+    def verify() -> None:
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "distribution_snapshot.py",
+                "verify-manifest",
+                str(tmp_path),
+                "--manifest-sha256",
+                snapshot.digest_file(manifest),
+            ],
+        )
+        snapshot.main()
+
+    with pytest.raises(ValueError, match="restore verification"):
+        verify()
+    validation = {
+        "restore_verified": True,
+        "restored_offline_recomputation_equivalent": True,
+        "doctor_exit_status": 0,
+        "restored_offline_doctor_exit_status": 1,
+    }
+    mutate_manifest(tmp_path, "validation", validation)
+    with pytest.raises(ValueError, match="offline diagnostic"):
+        verify()
+    validation["restored_offline_doctor_exit_status"] = 0
+    mutate_manifest(tmp_path, "validation", validation)
+    verify()
+    mutate_manifest(
+        tmp_path,
+        "compatibility",
+        {
+            **expected.model_dump(),
+            "alembic_revision": "incompatible",
+        },
+    )
+    with pytest.raises(ValueError, match="incompatible"):
+        verify()
+
+
 def test_native_transfer_requires_the_certified_manifest_and_only_postgres(
     tmp_path: Path,
 ) -> None:
