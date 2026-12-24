@@ -22,7 +22,13 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
     reason="The workflow selects the matrix with Bash and jq",
 )
 @pytest.mark.parametrize(
-    ("target", "count"), [("windows-amd64", 1), ("all", 6), ("other", 0)]
+    ("target", "count"),
+    [
+        (f"{system}-{arch}", 1)
+        for system in ("linux", "macos", "windows")
+        for arch in ("amd64", "arm64")
+    ]
+    + [("all", 6), ("other", 0)],
 )
 def test_manual_installer_dispatch_uses_only_the_selected_targets(
     tmp_path: Path, target: str, count: int
@@ -59,7 +65,16 @@ def test_manual_installer_dispatch_uses_only_the_selected_targets(
     matrix = json.loads(output.read_text(encoding="utf-8").removeprefix("matrix="))
     assert len(matrix["include"]) == count
     if count == 1:
-        assert matrix["include"][0]["target"] == target
+        entry = matrix["include"][0]
+        system, arch = target.split("-")
+        assert entry["target"] == target
+        assert entry["system"] == ("darwin" if system == "macos" else system)
+        assert entry["arch"] == arch
+    else:
+        choices = dispatch["on"]["workflow_dispatch"]["inputs"]["target"]["options"]
+        assert {entry["target"] for entry in matrix["include"]} == set(choices) - {
+            "all"
+        }
 
 
 def test_desktop_verifier_checks_both_release_and_embedded_snapshot_digests(

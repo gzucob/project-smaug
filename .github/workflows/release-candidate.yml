@@ -83,7 +83,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SNAPSHOT_RUN_ID" | jq -e \
             --arg repo "$GITHUB_REPOSITORY" \
             '.head_repository.full_name == $repo and .conclusion == "success" and .event == "workflow_dispatch" and .path == ".github/workflows/prepared-snapshot.yml" and (.head_branch == "main" or .head_branch == "develop")'
-          gh run download "$SNAPSHOT_RUN_ID" --name prepared-database-snapshot --dir "$RUNNER_TEMP/prepared"
+      - name: Download the certified snapshot for the build
+        run: gh run download "$SNAPSHOT_RUN_ID" --name prepared-database-snapshot --dir "$RUNNER_TEMP/prepared"
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.13'
@@ -94,6 +95,7 @@ jobs:
           uv run --frozen python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared"
           revision=$(jq -er '.data_revision | select(test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/prepared/manifest.json")
           echo "data_revision=$revision" >> "$GITHUB_OUTPUT"
+          jq -r '.payloads[] | "- Certified \(.name) (\(.size_bytes) bytes)"' "$RUNNER_TEMP/prepared/manifest.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -114,7 +116,8 @@ jobs:
           else
             echo "tag=sha-$RELEASE_COMMIT" >> "$GITHUB_OUTPUT"
           fi
-      - uses: docker/build-push-action@v6
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
         id: backend
         with:
           context: .
@@ -124,7 +127,8 @@ jobs:
           build-args: APPLICATION_COMMIT=${{ env.RELEASE_COMMIT }}
           cache-from: type=gha,scope=release-backend
           cache-to: type=gha,mode=max,scope=release-backend
-      - uses: docker/build-push-action@v6
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
         id: frontend
         with:
           context: frontend
