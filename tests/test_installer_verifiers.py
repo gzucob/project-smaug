@@ -255,3 +255,55 @@ def test_installation_regression_uses_the_installed_frontend_url(
     assert command[0] == "node"
     assert Path(command[1]).name == "installed-browser.mjs"
     assert command[2:] == ("http://127.0.0.1:18000", "offline")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="CI regressions run on Linux")
+@pytest.mark.parametrize(
+    ("machine", "packages", "arch", "desktop"),
+    [
+        ("x86_64", "true", "amd64", True),
+        ("aarch64", "true", "arm64", False),
+        ("x86_64", "false", "amd64", False),
+    ],
+)
+def test_ci_packages_only_the_runners_consumers(
+    tmp_path: Path, machine: str, packages: str, arch: str, desktop: bool
+) -> None:
+    script = WORKFLOWS.parents[1] / "scripts/installer/ci-regression.sh"
+    summary = tmp_path / "summary"
+    result = subprocess.run(
+        ["bash"],
+        input="""
+docker() { [[ "$1 $2" != 'container inspect' ]]; }
+uv() { echo "invocation $*"; }
+uname() { echo "$MACHINE"; }
+"""
+        + script.read_text(),
+        env={
+            **os.environ,
+            "GITHUB_SHA": "a" * 40,
+            "MACHINE": machine,
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "SMAUG_TEST_PACKAGES": packages,
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    calls = [
+        line for line in result.stdout.splitlines() if line.startswith("invocation")
+    ]
+    assert calls[0].endswith(
+        f"--test-runtime --runtime-only --system linux --arch {arch}"
+    )
+    assert "installation_regression.py" in calls[-1]
+    targets = [line.split("--native-only ")[1] for line in calls[1:-1]]
+    expected = [f"--system linux --arch {arch}"] if packages == "true" else []
+    if desktop:
+        expected.extend(
+            f"--system {system} --arch {target}"
+            for system in ("windows", "darwin")
+            for target in ("amd64", "arm64")
+        )
+    assert targets == expected
+    assert "Installation regression took" in summary.read_text()

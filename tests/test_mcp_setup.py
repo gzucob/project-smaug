@@ -79,7 +79,11 @@ async def test_setup_rejects_unsupported_options() -> None:
             assert result.is_error
 
 
-def test_documentation_uses_the_packaged_setup_guide() -> None:
+def test_documentation_uses_the_packaged_setup_guide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["render_setup_guide.py", "--check"])
+    guide_script.main()
     docs = Path(__file__).resolve().parents[1] / "docs"
     installation, heading, mcp = render_setup_guide().partition("\n## MCP\n")
     assert heading

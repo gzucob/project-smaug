@@ -9,6 +9,11 @@ on:
         type: boolean
         default: false
 
+# A newer revision supersedes PR regressions. Promotion owns its concurrency group.
+concurrency:
+  group: ci-${{ github.base_ref }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.base_ref == 'develop' }}
+
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -199,6 +204,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
+      SMAUG_TEST_PACKAGES: ${{ needs.changes.outputs.desktop-packages }}
       SMAUG_TEST_INSTALLED_BROWSER: ${{ needs.changes.outputs.browser == 'true' && matrix.runner == 'ubuntu-22.04' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -212,7 +218,9 @@ jobs:
       - run: uv sync --frozen
       - name: Test Python packaging and snapshot tooling
         if: matrix.runner == 'ubuntu-22.04' && needs.quality.result == 'skipped'
-        run: uv run pytest tests/test_distribution_snapshot.py
+        run: >-
+          uv run pytest tests/test_distribution_snapshot.py tests/test_build_release.py
+          tests/test_installer_verifiers.py tests/test_stage_snapshot.py
       - uses: actions/setup-node@v4
         if: env.SMAUG_TEST_INSTALLED_BROWSER == '1'
         with:
@@ -230,7 +238,9 @@ jobs:
         if: matrix.runner == 'ubuntu-22.04' && needs.changes.outputs.desktop-packages == 'true'
         with:
           name: native-installer-packages
-          path: dist/installers/smaug-*installer*
+          path: |
+            dist/installers/smaug-*installer*.exe*
+            dist/installers/smaug-*installer-macos-*
           retention-days: 3
           if-no-files-found: error
 

@@ -27,5 +27,24 @@ measure "Frontend push" docker push 127.0.0.1:5501/smaug-frontend:ci
 backend=$(docker image inspect 127.0.0.1:5501/smaug-backend:ci --format '{{index .RepoDigests 0}}')
 frontend=$(docker image inspect 127.0.0.1:5501/smaug-frontend:ci --format '{{index .RepoDigests 0}}')
 version="$(date -u +%Y.%m.%d)-${GITHUB_SHA:0:12}"
-measure "Packaging" uv run python scripts/installer/build_release.py --test-fixture --commit "$GITHUB_SHA" --version "$version" --backend "$backend" --frontend "$frontend"
+case "$(uname -m)" in
+  x86_64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) echo "Unsupported regression runner" >&2; exit 1 ;;
+esac
+build=(uv run --frozen python scripts/installer/build_release.py --test-fixture
+       --commit "$GITHUB_SHA" --version "$version" --backend "$backend" --frontend "$frontend")
+measure "Linux runtime" "${build[@]}" --test-runtime --runtime-only --system linux --arch "$arch"
+if [[ "${SMAUG_TEST_PACKAGES:-true}" == true ]]; then
+  measure "Linux packages" "${build[@]}" --native-only --system linux --arch "$arch"
+  # Only the amd64 runner hands off desktop fixtures. These launchers have
+  # no embedded runtime and exercise both architectures on their native OS.
+  if [[ "$arch" == amd64 ]]; then
+    for system in windows darwin; do
+      for target in amd64 arm64; do
+        measure "$system $target" "${build[@]}" --native-only --system "$system" --arch "$target"
+      done
+    done
+  fi
+fi
 measure "Installation regression" uv run python scripts/installer/installation_regression.py --bundles dist/installers

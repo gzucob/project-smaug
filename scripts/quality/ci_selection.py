@@ -81,12 +81,13 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             package = browser = True
         elif path.startswith(".github/workflows/"):
             required.add("workflows")
+            if path == ".github/workflows/release-candidate.yml":
+                package = True
             if path in {
                 ".github/workflows/release.yml",
-                ".github/workflows/release-candidate.yml",
                 ".github/workflows/prepared-snapshot.yml",
             }:
-                package = True
+                required.add("quality")
             if path == ".github/workflows/release.yml":
                 required.add("website")
         elif path == "scripts/quality/promotion_intent.jq":
@@ -126,9 +127,14 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             )
         if path == "scripts/quality/verify_launchers.py":
             required.add("manager")
-        if path.startswith("scripts/installer/") or path in {
+        if path == "scripts/quality/stage_release.sh":
+            required.update(("quality", "website"))
+        elif path in {
+            "scripts/installer/stage_snapshot.py",
             "scripts/distribution_snapshot.py",
-            "scripts/quality/stage_release.sh",
+        }:
+            required.add("quality")
+        elif path.startswith("scripts/installer/") or path in {
             "frontend/Dockerfile",
             "frontend/.dockerignore",
         }:
@@ -139,6 +145,9 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
         if path in {"docker-compose.yml", ".env.example"}:
             required.update(("quality", "frontend"))
 
+    if "quality" in required:
+        # test_mcp_setup checks the generated sections against the source guide.
+        required.discard("generated-docs")
     if package:
         required.update(("desktop-packages", "installer"))
     if browser:
