@@ -42,7 +42,14 @@ def test_manual_installer_dispatch_uses_only_the_selected_targets(
     assert dispatch["on"]["workflow_dispatch"]["inputs"]["target"]["default"] == (
         "windows-amd64"
     )
-    assert dispatch["jobs"]["build"]["if"] == "github.ref == 'refs/heads/develop'"
+    build = dispatch["jobs"]["build"]
+    assert build["if"] == "github.ref == 'refs/heads/develop'"
+    assert build["uses"] == "./.github/workflows/release-candidate.yml"
+    assert build["with"] == {
+        "snapshot_run_id": "${{ inputs.snapshot_run_id }}",
+        "target": "${{ inputs.target }}",
+        "test_only": "true",
+    }
     assert "contents: write" not in (WORKFLOWS / "test-installers.yml").read_text(
         encoding="utf-8"
     )

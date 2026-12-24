@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from scripts.quality import ci_selection
 from scripts.quality.ci_selection import JOBS, select, verify
 
@@ -103,6 +104,55 @@ def test_selected_jobs_for_develop_changes(
     if "desktop-packages" in jobs:
         expected_runners.append("ubuntu-22.04-arm")
     assert json.loads(selection["installer-runners"]) == expected_runners
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [
+        (["promotion.yml"], ["promotion"]),
+        (["test-installers.yml"], ["manual"]),
+        (["test-installers.yml", "promotion.yml"], ["promotion", "manual"]),
+        (["release-candidate.yml", "test-installers.yml"], []),
+        (["release-candidate.yml", "promotion.yml"], ["promotion"]),
+        (["ci.yml", "test-installers.yml", "promotion.yml"], []),
+    ],
+)
+def test_workflow_job_runs_only_contracts_not_covered_elsewhere(
+    paths: list[str], expected: list[str]
+) -> None:
+    selection = select(
+        [f".github/workflows/{name}" for name in paths], full=False, promotion=False
+    )
+    tests = {
+        "promotion": (
+            "tests/test_release_promotion.py::"
+            "test_main_promotion_requires_the_selected_checks"
+        ),
+        "manual": (
+            "tests/test_installer_verifiers.py::"
+            "test_manual_installer_dispatch_uses_only_the_selected_targets"
+        ),
+    }
+    assert selection["workflow-tests"].split() == [tests[key] for key in expected]
+    if set(paths) <= {"promotion.yml", "test-installers.yml"}:
+        assert json.loads(selection["required"]) == ["workflows"]
+        assert selection["browser"] == "false"
+
+
+def test_workflow_contracts_are_wired_into_the_required_lint_job() -> None:
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+    jobs = yaml.safe_load(path.read_text())["jobs"]
+    assert jobs["changes"]["outputs"]["workflow-tests"] == (
+        "${{ steps.detect.outputs.workflow-tests }}"
+    )
+    steps = jobs["workflows"]["steps"]
+    check = next(step for step in steps if "CONTRACT_TESTS" in step.get("env", {}))
+    assert (
+        check["env"]["CONTRACT_TESTS"] == "${{ needs.changes.outputs.workflow-tests }}"
+    )
+    assert "pytest" in check["run"]
+    assert "jq --version" in check["run"]
+    assert "workflows" in jobs["regressions"]["needs"]
 
 
 def test_release_requires_all_jobs_even_for_documentation() -> None:

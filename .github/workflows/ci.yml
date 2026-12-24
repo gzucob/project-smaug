@@ -23,6 +23,7 @@ jobs:
       website: ${{ steps.detect.outputs.website }}
       generated-docs: ${{ steps.detect.outputs.generated-docs }}
       workflows: ${{ steps.detect.outputs.workflows }}
+      workflow-tests: ${{ steps.detect.outputs.workflow-tests }}
       manager-source: ${{ steps.detect.outputs.manager-source }}
       manager: ${{ steps.detect.outputs.manager }}
       installer: ${{ steps.detect.outputs.installer }}
@@ -53,6 +54,18 @@ jobs:
           go-version: '1.27.2'
           cache: false
       - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= -pyflakes=
+      - uses: astral-sh/setup-uv@v5
+        if: needs.changes.outputs.workflow-tests != ''
+        with:
+          python-version: '3.13'
+      - name: Check affected workflow contracts
+        if: needs.changes.outputs.workflow-tests != ''
+        env:
+          CONTRACT_TESTS: ${{ needs.changes.outputs.workflow-tests }}
+        run: |
+          jq --version
+          read -r -a tests <<< "$CONTRACT_TESTS"
+          uv run --frozen python -m pytest "${tests[@]}"
 
   generated-docs:
     needs: changes

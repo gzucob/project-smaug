@@ -154,12 +154,30 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
         required.add("installer")
     if "manager" in required or "desktop-packages" in required:
         required.add("manager-source")
+    # Quality runs all tests. Otherwise the installer job already covers
+    # test_installer_verifiers on its amd64 runner when packaging is selected.
+    workflow_tests = []
+    if "quality" not in required:
+        if ".github/workflows/promotion.yml" in paths:
+            workflow_tests.append(
+                "tests/test_release_promotion.py::"
+                "test_main_promotion_requires_the_selected_checks"
+            )
+        if (
+            ".github/workflows/test-installers.yml" in paths
+            and "installer" not in required
+        ):
+            workflow_tests.append(
+                "tests/test_installer_verifiers.py::"
+                "test_manual_installer_dispatch_uses_only_the_selected_targets"
+            )
     runners = ["ubuntu-22.04"]
     if package:
         runners.append("ubuntu-22.04-arm")
     return {
         **{job: str(job in required).lower() for job in sorted(JOBS)},
         "required": json.dumps(sorted(required)),
+        "workflow-tests": " ".join(workflow_tests),
         "installer-runners": json.dumps(runners),
         "browser": str(browser).lower(),
     }
