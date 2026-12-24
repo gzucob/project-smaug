@@ -203,5 +203,5 @@ blocks.
 - Prefer composition and Protocol structural typing over inheritance.
 - All identifiers, code comments and docstrings are in English.
 
-Before committing backend changes, run the quality gate in
+Before pushing backend changes, run the quality gate in
 `.github/AGENTS.md`.

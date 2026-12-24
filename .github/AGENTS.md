@@ -50,7 +50,8 @@ git checkout -b <prefix>/<scope>
 
 ## Quality Gate
 
-Before every commit that can affect Python behavior, run:
+The local pre-push gate runs the Python checks. To run them individually during
+development:
 
 ```bash
 uv run ruff check .
@@ -64,13 +65,15 @@ temporary command cache such as `UV_CACHE_DIR=/tmp/project-smaug-uv-cache`.
 
 For front-end changes, also follow the gate in `frontend/AGENTS.md`.
 
-The local pre-commit gate requires Docker, Go, Node.js 24 with npm, and uv.
+The local pre-push gate requires Docker, Go, Node.js 24 with npm, and uv.
 Install dependencies with `npm ci` in `frontend`, `website`, and
 `scripts/quality`. Use Playwright Chromium for the browser regressions.
 Install it with `npx playwright install chromium` in `frontend`, or use the
 existing Microsoft Edge installation on Windows.
-Run `uv run --frozen python scripts/quality/pre_commit.py`
-with the source and test changes staged. Install the repository hook with
+Run `uv run --frozen python scripts/quality/pre_push.py`
+to invoke the same gate manually. The hook runs once per push with outgoing
+updates and checks the current working tree, including local changes. Install
+the repository hook with
 `git config --local core.hooksPath .githooks` once the gate is green.
 All required tests must pass. Per-file coverage reports help identify gaps,
 including executable files the suites never load. Review whether each source
@@ -87,7 +90,11 @@ Launcher regressions exercise the active platform's shell.
   with a scope, such as `feat(analysis): ...` or `fix(ingestion): ...`.
   The `[NAMESPACE-NN]` prefix is reserved for issue titles and must not be
   used in pull request titles. Append `(#NN)` when a title closes one issue.
-- One commit is one logical unit of work.
+- Keep commits small, atomic, and independently reviewable.
+- Split a PR into multiple commits when its changes have distinct purposes,
+  such as implementation, documentation, or refactoring.
+- Group changes only when they are necessary to keep a commit coherent
+  and functional.
 - On the branch's first push, open the pull request, as a draft if work is
   still in progress:
 
@@ -104,8 +111,8 @@ gh pr merge --squash --delete-branch
 ```
 
 - Release PRs use `gh pr merge --merge` without `--delete-branch`.
-- Each phase in an approved implementation plan is one logical commit.
-  Keep the stages in the same work PR when the approved plan calls for it.
+- Apply the same commit rules within each phase of an approved implementation
+  plan. Keep the stages in the same work PR when the approved plan calls for it.
 
 ## Issues
 

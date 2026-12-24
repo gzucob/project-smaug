@@ -48,7 +48,7 @@ is diagnostic. See `.github/AGENTS.md` for installation and scope.
 | CLI output formatting | `test_cli_format.py` |
 | Anything touching `analysis` or `ingestion` end-to-end | Full `uv run pytest` — the suite is small enough that a full run is the default, not an escalation |
 
-## Pre-Commit Gate
+## Pre-Push Gate
 
 See `.github/AGENTS.md` for the full gate (ruff, mypy, pytest) — this file only
 adds test-selection guidance on top of it.

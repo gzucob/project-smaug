@@ -149,14 +149,16 @@ Para alterações no frontend,
 execute também `npm test`, `npm run typecheck` e `npm run build` dentro de
 `frontend`.
 
-O gate de pre-commit usa Docker, Go, Node.js 24 com npm e uv. Após executar
+O gate de pre-push usa Docker, Go, Node.js 24 com npm e uv. Após executar
 `npm ci` em `frontend`, `website` e `scripts/quality`, use o Chromium do
 Playwright para os testes de interação. Instale o navegador com
 `npx playwright install chromium` em `frontend`. No Windows, o gate também
-pode usar o Microsoft Edge já instalado. Rode com as alterações em stage:
+pode usar o Microsoft Edge já instalado. O gate roda uma vez por push com
+atualizações de referências e valida a árvore de trabalho atual, inclusive
+alterações ainda não commitadas. Para executá-lo manualmente:
 
 ```bash
-uv run --frozen python scripts/quality/pre_commit.py
+uv run --frozen python scripts/quality/pre_push.py
 ```
 
 Todos os testes precisam passar. Cada arquivo com comportamento executável

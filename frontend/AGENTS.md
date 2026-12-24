@@ -244,8 +244,8 @@ animation.
 
 ## Dev workflow & quality gate
 
-- Before committing front-end changes: **`npm run typecheck`** and
-  **`npm run build`** must both pass.
+- The local pre-push gate requires **`npm run typecheck`** and
+  **`npm run build`** to pass.
 - **Never run `npm run build` while `npm run dev` is running.** Both write
   `.next/`; the build clobbers the dev server's chunks and yields
   `MODULE_NOT_FOUND` / HTTP 500. Stop the dev server first (or delete `.next`

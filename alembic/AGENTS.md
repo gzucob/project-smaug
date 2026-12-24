@@ -16,4 +16,4 @@ These rules apply to Alembic migrations. The root `AGENTS.md` remains in force.
   single-portfolio application.
 - Read `src/smaug/AGENTS.md` before changing migrations that affect entity,
   repository or infrastructure boundaries.
-- Run the Python quality gate in `.github/AGENTS.md` before committing.
+- Run the Python quality gate in `.github/AGENTS.md` before pushing.
