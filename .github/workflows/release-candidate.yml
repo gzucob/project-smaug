@@ -63,6 +63,7 @@ jobs:
       frontend: ${{ steps.runtime.outputs.frontend }}
       version: ${{ steps.runtime.outputs.version }}
       data_revision: ${{ steps.snapshot.outputs.data_revision }}
+      manifest_sha256: ${{ steps.snapshot.outputs.manifest_sha256 }}
     env:
       RELEASE_COMMIT: ${{ github.sha }}
       SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id || vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
@@ -100,6 +101,8 @@ jobs:
           uv run --frozen python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared"
           revision=$(jq -er '.data_revision | select(test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/prepared/manifest.json")
           echo "data_revision=$revision" >> "$GITHUB_OUTPUT"
+          digest=$(sha256sum "$RUNNER_TEMP/prepared/manifest.json" | cut -d ' ' -f1)
+          echo "manifest_sha256=$digest" >> "$GITHUB_OUTPUT"
           jq -r '.payloads[] | "- Certified \(.name) (\(.size_bytes) bytes)"' "$RUNNER_TEMP/prepared/manifest.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: docker/setup-qemu-action@v3
         if: contains(needs.targets.outputs.platforms, 'linux/arm64')
@@ -152,6 +155,7 @@ jobs:
         env:
           TEST_ONLY: ${{ inputs.test_only }}
           MATRIX: ${{ needs.targets.outputs.matrix }}
+          MANIFEST_SHA256: ${{ steps.snapshot.outputs.manifest_sha256 }}
           BACKEND_IMAGE: ${{ steps.names.outputs.backend }}@${{ steps.backend.outputs.digest }}
           FRONTEND_IMAGE: ${{ steps.names.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
         run: |
@@ -165,10 +169,23 @@ jobs:
                         --arch "$(jq -r '.include[0].arch' <<< "$MATRIX")")
             fi
           fi
-          uv run --frozen python scripts/installer/build_release.py --runtime-only "${options[@]}" --snapshot "$RUNNER_TEMP/prepared" --commit "$RELEASE_COMMIT" --version "$version" --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
+          uv run --frozen python scripts/installer/build_release.py --runtime-only "${options[@]}" \
+            --snapshot "$RUNNER_TEMP/prepared" --manifest-sha256 "$MANIFEST_SHA256" \
+            --commit "$RELEASE_COMMIT" --version "$version" --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
           echo "backend=$BACKEND_IMAGE" >> "$GITHUB_OUTPUT"
           echo "frontend=$FRONTEND_IMAGE" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Transfer the native snapshot files
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-snapshot
+          path: |
+            ${{ runner.temp }}/prepared/manifest.json
+            ${{ runner.temp }}/prepared/postgres.dump
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
       - name: Stage the paired MongoDB release asset
         if: ${{ !inputs.test_only }}
         run: |
@@ -213,8 +230,7 @@ jobs:
       contents: read
     env:
       RELEASE_COMMIT: ${{ github.sha }}
-      SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id || vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
-      GH_TOKEN: ${{ github.token }}
+      MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
       BACKEND_IMAGE: ${{ needs.build.outputs.backend }}
       FRONTEND_IMAGE: ${{ needs.build.outputs.frontend }}
       RELEASE_VERSION: ${{ needs.build.outputs.version }}
@@ -226,9 +242,10 @@ jobs:
         with:
           name: installer-runtime
           path: dist/installers
-      - name: Download the certified public snapshot
-        shell: bash
-        run: gh run download "$SNAPSHOT_RUN_ID" --name prepared-database-snapshot --dir "$RUNNER_TEMP/prepared"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-snapshot
+          path: ${{ runner.temp }}/prepared
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.13'
@@ -240,7 +257,7 @@ jobs:
         shell: bash
         run: |
           uv sync --frozen
-          uv run python scripts/installer/build_release.py --native-only \
+          uv run --frozen python scripts/installer/build_release.py --native-only --manifest-sha256 "$MANIFEST_SHA256" \
             --snapshot "$RUNNER_TEMP/prepared" --system "${{ matrix.system }}" --arch "${{ matrix.arch }}" \
             --commit "$RELEASE_COMMIT" --version "$RELEASE_VERSION" --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
       - name: Verify macOS disk images
@@ -326,7 +343,7 @@ jobs:
         run: |
           # The native artifacts are already uploaded. Free the duplicate
           # payloads before restoring the snapshot into Docker volumes.
-          rm -- "$RUNNER_TEMP/prepared/"{manifest.json,mongo.archive.xz,postgres.dump}
+          rm -- "$RUNNER_TEMP/prepared/"{manifest.json,postgres.dump}
           rm -- "dist/installers/smaug-backend-installer-linux-${{ matrix.arch }}" "dist/installers/smaug-installer-linux-${{ matrix.arch }}"
           python3 scripts/installer/verify_prepared.py --package "dist/installers/smaug-backend-installer-linux-${{ matrix.arch }}.deb" --edition backend --exercise-recovery
           python3 scripts/installer/verify_prepared.py --package "dist/installers/smaug-installer-linux-${{ matrix.arch }}.deb" --edition full

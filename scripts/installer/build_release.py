@@ -35,26 +35,41 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def snapshot_contract(directory: Path) -> dict[str, str | int]:
+def snapshot_contract(
+    directory: Path, manifest_sha256: str | None = None
+) -> dict[str, str | int]:
     """Require the full phase-5 certification and this checkout's compatibility."""
+    options = ["verify", str(directory)]
+    if manifest_sha256 is not None:
+        options = [
+            "verify-native",
+            str(directory),
+            "--manifest-sha256",
+            manifest_sha256,
+        ]
     subprocess.run(
         [
             sys.executable,
             str(ROOT / "scripts/distribution_snapshot.py"),
-            "verify",
-            str(directory),
+            *options,
         ],
         cwd=ROOT,
         check=True,
     )
-    manifest = directory / "manifest.json"
+    return _manifest_contract(directory / "manifest.json", manifest_sha256)
+
+
+def _manifest_contract(manifest: Path, expected: str | None) -> dict[str, str | int]:
+    digest = sha256(manifest)
+    if expected is not None and digest != expected:
+        raise ValueError("Runtime manifest differs from the certified snapshot")
     metadata = json.loads(manifest.read_text())
     images = metadata["validation"]["database_images"]
     for database in ("mongo", "postgres"):
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", images[database]):
             raise ValueError(f"Missing certified database image digest: {database}")
     return {
-        "manifest_sha256": sha256(manifest),
+        "manifest_sha256": digest,
         "data_revision": metadata["data_revision"],
         "mongo_image": f"mongo@{images['mongo']}",
         "postgres_image": f"postgres@{images['postgres']}",
@@ -79,6 +94,9 @@ def build() -> None:
     parser.add_argument("--frontend", required=True)
     parser.add_argument("--output", type=Path, default=ROOT / "dist" / "installers")
     parser.add_argument("--snapshot", type=Path)
+    parser.add_argument(
+        "--manifest-sha256", help="Digest from the shared build's full verification"
+    )
     parser.add_argument("--test-fixture", action="store_true")
     parser.add_argument(
         "--test-runtime",
@@ -103,6 +121,10 @@ def build() -> None:
         parser.error("supply a validated --snapshot or explicitly use --test-fixture")
     if args.native_only and (args.runtime_only or not args.system or not args.arch):
         parser.error("--native-only requires one --system and --arch")
+    if args.manifest_sha256 is not None and (
+        not args.snapshot or not (args.runtime_only or args.native_only)
+    ):
+        parser.error("--manifest-sha256 requires a split build with --snapshot")
     output: Path = args.output.resolve()
     if args.test_runtime and (
         not args.runtime_only or bool(args.system) != bool(args.arch)
@@ -110,7 +132,16 @@ def build() -> None:
         parser.error("--test-runtime requires --runtime-only and a full target or all")
     output.mkdir(parents=True, exist_ok=True)
     snapshot = args.snapshot.resolve() if args.snapshot else None
-    contract = snapshot_contract(snapshot) if snapshot is not None else None
+    contract = None
+    if snapshot is not None:
+        if args.runtime_only and args.manifest_sha256 is not None:
+            # The shared job already verified both dumps before building images.
+            # Runtime bundles consume only the pinned manifest.
+            contract = _manifest_contract(
+                snapshot / "manifest.json", args.manifest_sha256
+            )
+        else:
+            contract = snapshot_contract(snapshot, args.manifest_sha256)
     if not args.native_only:
         build_runtime(args, output, contract)
     if not args.runtime_only:

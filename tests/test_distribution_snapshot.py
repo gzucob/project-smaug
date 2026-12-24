@@ -88,6 +88,50 @@ def test_release_commit_may_change_only_when_runtime_content_is_identical(
     assert snapshot.verify_payloads(tmp_path, released).coverage["facts"] == 1
 
 
+def test_native_transfer_requires_the_certified_manifest_and_only_postgres(
+    tmp_path: Path,
+) -> None:
+    expected = make_snapshot(tmp_path)
+    manifest = tmp_path / "manifest.json"
+    mongo = tmp_path / "mongo.archive.xz"
+    dump = tmp_path / "postgres.dump"
+    verify = snapshot.verify_native_payload
+    mongo.unlink()
+    with pytest.raises(ValueError, match="restore verification"):
+        verify(tmp_path, expected, snapshot.digest_file(manifest))
+    mutate_manifest(
+        tmp_path,
+        "validation",
+        {
+            "restore_verified": True,
+            "restored_offline_recomputation_equivalent": True,
+            "doctor_exit_status": 0,
+            "restored_offline_doctor_exit_status": 0,
+        },
+    )
+    digest = snapshot.digest_file(manifest)
+    assert verify(tmp_path, expected, digest).coverage == {"facts": 1, "results": 1}
+    with pytest.raises(ValueError, match="Unexpected files"):
+        snapshot.verify_payloads(tmp_path, expected)
+    with pytest.raises(ValueError, match="incompatible"):
+        verify(tmp_path, expected.model_copy(update={"mongo_major": 7}), digest)
+    mongo.write_bytes(b"unexpected")
+    with pytest.raises(ValueError, match="Unexpected files"):
+        verify(tmp_path, expected, digest)
+    mongo.unlink()
+    dump.write_bytes(b"x" * dump.stat().st_size)
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        verify(tmp_path, expected, digest)
+    payloads = json.loads(manifest.read_text())["payloads"]
+    payloads[1]["sha256"] = snapshot.digest_file(dump)
+    mutate_manifest(tmp_path, "payloads", payloads)
+    with pytest.raises(ValueError, match="differs from the certified snapshot"):
+        verify(tmp_path, expected, digest)
+    dump.unlink()
+    with pytest.raises(ValueError, match="Unexpected files"):
+        verify(tmp_path, expected, digest)
+
+
 def test_native_package_keeps_the_launcher_and_zip_offsets(tmp_path: Path) -> None:
     source, bundle = tmp_path / "snapshot", tmp_path / "runtime"
     source.mkdir()

@@ -118,6 +118,31 @@ def test_release_build_preserves_contract_and_platform_payloads(
             "smaug-desktop-windows-amd64.exe",
         }
 
+    split = [
+        "build_release.py",
+        "--snapshot",
+        str(snapshot),
+        "--commit",
+        COMMIT,
+        "--version",
+        VERSION,
+        "--backend",
+        BACKEND,
+        "--frontend",
+        FRONTEND,
+        "--manifest-sha256",
+        str(contract["manifest_sha256"]),
+        "--output",
+        str(tmp_path / "split"),
+        "--runtime-only",
+    ]
+    monkeypatch.setattr(sys, "argv", split)
+    build_release.build()
+    assert len(checked) == 2  # Reuse the full verification in the shared job.
+    monkeypatch.setattr(sys, "argv", [*split, "--manifest-sha256", "0" * 64])
+    with pytest.raises(ValueError, match="differs from the certified snapshot"):
+        build_release.build()
+
     def linux_package(*_args: object, **options: object) -> Path:
         assert options["prepared"] is True
         package = tmp_path / "test.deb"

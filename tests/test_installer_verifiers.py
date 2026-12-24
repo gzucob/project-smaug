@@ -114,6 +114,32 @@ def test_preview_artifacts_are_disjoint_and_release_names_remain_stable() -> Non
         assert upload["with"]["path"] == f"dist/installers/{prefix}*"
 
 
+def test_native_jobs_receive_only_the_pinned_snapshot_subset() -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
+    build = jobs["build"]
+    native = jobs["native"]
+    upload = next(
+        step
+        for step in build["steps"]
+        if step.get("with", {}).get("name") == "native-snapshot"
+    )
+    assert upload["with"]["path"].splitlines() == [
+        "${{ runner.temp }}/prepared/manifest.json",
+        "${{ runner.temp }}/prepared/postgres.dump",
+    ]
+    assert (
+        native["env"]["MANIFEST_SHA256"] == "${{ needs.build.outputs.manifest_sha256 }}"
+    )
+    assert any(
+        step.get("with", {}).get("name") == "native-snapshot"
+        for step in native["steps"]
+    )
+    for job in (build, native):
+        commands = "\n".join(step.get("run", "") for step in job["steps"])
+        assert commands.count("gh run download") == int(job is build)
+        assert '--manifest-sha256 "$MANIFEST_SHA256"' in commands
+
+
 def test_desktop_verifier_checks_both_release_and_embedded_snapshot_digests(
     tmp_path: Path,
 ) -> None:
