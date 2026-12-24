@@ -42,6 +42,8 @@ jobs:
         if: steps.select.outputs.mode == 'release'
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
       - uses: actions/configure-pages@v5
         if: steps.select.outputs.mode == 'release'
         id: pages

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -35,26 +36,41 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def snapshot_contract(directory: Path) -> dict[str, str | int]:
+def snapshot_contract(
+    directory: Path, manifest_sha256: str | None = None, *, runtime_only: bool = False
+) -> dict[str, str | int]:
     """Require the full phase-5 certification and this checkout's compatibility."""
+    options = ["verify", str(directory)]
+    if manifest_sha256 is not None:
+        options = [
+            "verify-manifest" if runtime_only else "verify-native",
+            str(directory),
+            "--manifest-sha256",
+            manifest_sha256,
+        ]
     subprocess.run(
         [
             sys.executable,
             str(ROOT / "scripts/distribution_snapshot.py"),
-            "verify",
-            str(directory),
+            *options,
         ],
         cwd=ROOT,
         check=True,
     )
-    manifest = directory / "manifest.json"
+    return _manifest_contract(directory / "manifest.json", manifest_sha256)
+
+
+def _manifest_contract(manifest: Path, expected: str | None) -> dict[str, str | int]:
+    digest = sha256(manifest)
+    if expected is not None and digest != expected:
+        raise ValueError("Runtime manifest differs from the certified snapshot")
     metadata = json.loads(manifest.read_text())
     images = metadata["validation"]["database_images"]
     for database in ("mongo", "postgres"):
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", images[database]):
             raise ValueError(f"Missing certified database image digest: {database}")
     return {
-        "manifest_sha256": sha256(manifest),
+        "manifest_sha256": digest,
         "data_revision": metadata["data_revision"],
         "mongo_image": f"mongo@{images['mongo']}",
         "postgres_image": f"postgres@{images['postgres']}",
@@ -79,7 +95,15 @@ def build() -> None:
     parser.add_argument("--frontend", required=True)
     parser.add_argument("--output", type=Path, default=ROOT / "dist" / "installers")
     parser.add_argument("--snapshot", type=Path)
+    parser.add_argument(
+        "--manifest-sha256", help="Digest from the shared build's full verification"
+    )
     parser.add_argument("--test-fixture", action="store_true")
+    parser.add_argument(
+        "--test-runtime",
+        action="store_true",
+        help="Build only the runtime files consumed by test installers",
+    )
     parser.add_argument("--runtime-only", action="store_true")
     parser.add_argument("--native-only", action="store_true")
     parser.add_argument("--system", choices=("linux", "darwin", "windows"))
@@ -98,10 +122,22 @@ def build() -> None:
         parser.error("supply a validated --snapshot or explicitly use --test-fixture")
     if args.native_only and (args.runtime_only or not args.system or not args.arch):
         parser.error("--native-only requires one --system and --arch")
+    if args.manifest_sha256 is not None and (
+        not args.snapshot or not (args.runtime_only or args.native_only)
+    ):
+        parser.error("--manifest-sha256 requires a split build with --snapshot")
     output: Path = args.output.resolve()
+    if args.test_runtime and (
+        not args.runtime_only or bool(args.system) != bool(args.arch)
+    ):
+        parser.error("--test-runtime requires --runtime-only and a full target or all")
     output.mkdir(parents=True, exist_ok=True)
     snapshot = args.snapshot.resolve() if args.snapshot else None
-    contract = snapshot_contract(snapshot) if snapshot is not None else None
+    contract = None
+    if snapshot is not None:
+        contract = snapshot_contract(
+            snapshot, args.manifest_sha256, runtime_only=args.runtime_only
+        )
     if not args.native_only:
         build_runtime(args, output, contract)
     if not args.runtime_only:
@@ -115,50 +151,88 @@ def build() -> None:
 def build_runtime(
     args: argparse.Namespace, output: Path, contract: dict[str, str | int] | None
 ) -> None:
-    binaries = output / "binaries"
-    binaries.mkdir(exist_ok=True)
+    """Compile in isolation and publish only files for this invocation's targets."""
+    with tempfile.TemporaryDirectory(dir=output, prefix=".runtime-") as scratch:
+        _assemble_runtime(args, output, contract, Path(scratch))
+
+
+def _assemble_runtime(
+    args: argparse.Namespace,
+    output: Path,
+    contract: dict[str, str | int] | None,
+    scratch: Path,
+) -> None:
+    binaries: list[Path] = []
+    stale: set[str] = set()
     for system, arch in TARGETS:
-        name = f"smaugctl-{system}-{arch}" + (".exe" if system == "windows" else "")
-        subprocess.run(
-            [
-                "go",
-                "build",
-                "-trimpath",
-                "-ldflags=-s -w",
-                "-o",
-                str(binaries / name),
-                ".",
-            ],
-            cwd=ROOT / "installer",
-            env={**os.environ, "GOOS": system, "GOARCH": arch, "CGO_ENABLED": "0"},
-            check=True,
-        )
+        suffix = ".exe" if system == "windows" else ""
+        programs = {f"smaugctl-{system}-{arch}{suffix}": "-s -w"}
         if system == "windows":
+            programs[f"smaug-desktop-windows-{arch}.exe"] = (
+                "-s -w -H=windowsgui -X main.guiBuild=true"
+            )
+        if (
+            args.test_runtime
+            and args.system
+            and (system, arch) != (args.system, args.arch)
+        ):
+            stale.update(programs)
+            continue
+        for name, flags in programs.items():
+            binary = scratch / name
             subprocess.run(
                 [
                     "go",
                     "build",
                     "-trimpath",
-                    "-ldflags=-s -w -H=windowsgui -X main.guiBuild=true",
+                    f"-ldflags={flags}",
                     "-o",
-                    str(binaries / f"smaug-desktop-windows-{arch}.exe"),
+                    str(binary),
                     ".",
                 ],
                 cwd=ROOT / "installer",
                 env={**os.environ, "GOOS": system, "GOARCH": arch, "CGO_ENABLED": "0"},
                 check=True,
             )
+            binaries.append(binary)
     images = json.loads((ROOT / "installer" / "images.json").read_text())
     images.update(backend=args.backend, frontend=args.frontend)
     heads = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini"))).get_heads()
     if len(heads) != 1:
         raise ValueError("release requires exactly one Alembic head")
+    resources = ("compose.yaml", "install.sh", "install.ps1")
+    current = {
+        *(path.name for path in binaries),
+        *resources,
+        "LICENSE",
+        "edition.txt",
+        "SETUP.md",
+        "manifest.json",
+        "checksums.txt",
+    }
+    # Check both destinations before replacing any previous build products.
     for edition in EDITIONS:
         bundle = output / edition
         bundle.mkdir(exist_ok=True)
-        for path in binaries.iterdir():
+        if (
+            bundle.is_symlink()
+            or bundle.is_junction()
+            or any(
+                (path.name not in current and path.name not in stale)
+                or path.is_symlink()
+                or not path.is_file()
+                for path in bundle.iterdir()
+            )
+        ):
+            raise ValueError(f"Unexpected files in runtime bundle: {bundle}")
+    for edition in EDITIONS:
+        bundle = output / edition
+        files = [bundle / name for name in sorted(current)]
+        for name in stale:
+            (bundle / name).unlink(missing_ok=True)
+        for path in binaries:
             shutil.copy2(path, bundle / path.name)
-        for name in ("compose.yaml", "install.sh", "install.ps1"):
+        for name in resources:
             shutil.copy2(ROOT / "installer" / name, bundle / name)
         shutil.copy2(ROOT / "LICENSE", bundle / "LICENSE")
         (bundle / "edition.txt").write_text(edition + "\n")
@@ -173,7 +247,7 @@ def build_runtime(
             "images": images,
             "files": {
                 path.name: sha256(path)
-                for path in sorted(bundle.iterdir())
+                for path in files
                 if path.name not in {"manifest.json", "checksums.txt"}
                 and (contract is None or path.name not in {"edition.txt", "SETUP.md"})
             },
@@ -184,18 +258,20 @@ def build_runtime(
         (bundle / "checksums.txt").write_text(
             "".join(
                 f"{sha256(path)}  {path.name}\n"
-                for path in sorted(bundle.iterdir())
+                for path in files
                 if path.name != "checksums.txt"
             )
         )
+        if args.test_runtime:
+            continue
         archive_name = f"smaug-{edition}-{args.version}"
         archive = output / f"{archive_name}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zipped:
-            for path in sorted(bundle.iterdir()):
+            for path in files:
                 zipped.write(path, path.name)
         tar_path = output / f"{archive_name}.tar.gz"
         with tarfile.open(tar_path, "w:gz") as tar:
-            for path in sorted(bundle.iterdir()):
+            for path in files:
                 tar.add(path, arcname=path.name)
         for path in (archive, tar_path):
             path.with_name(path.name + ".sha256").write_text(

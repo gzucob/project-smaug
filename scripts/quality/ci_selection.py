@@ -81,12 +81,13 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             package = browser = True
         elif path.startswith(".github/workflows/"):
             required.add("workflows")
+            if path == ".github/workflows/release-candidate.yml":
+                package = True
             if path in {
                 ".github/workflows/release.yml",
-                ".github/workflows/release-candidate.yml",
                 ".github/workflows/prepared-snapshot.yml",
             }:
-                package = True
+                required.add("quality")
             if path == ".github/workflows/release.yml":
                 required.add("website")
         elif path == "scripts/quality/promotion_intent.jq":
@@ -126,9 +127,14 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             )
         if path == "scripts/quality/verify_launchers.py":
             required.add("manager")
-        if path.startswith("scripts/installer/") or path in {
+        if path == "scripts/quality/stage_release.sh":
+            required.update(("quality", "website"))
+        elif path in {
+            "scripts/installer/stage_snapshot.py",
             "scripts/distribution_snapshot.py",
-            "scripts/quality/stage_release.sh",
+        }:
+            required.add("quality")
+        elif path.startswith("scripts/installer/") or path in {
             "frontend/Dockerfile",
             "frontend/.dockerignore",
         }:
@@ -139,18 +145,39 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
         if path in {"docker-compose.yml", ".env.example"}:
             required.update(("quality", "frontend"))
 
+    if "quality" in required:
+        # test_mcp_setup checks the generated sections against the source guide.
+        required.discard("generated-docs")
     if package:
         required.update(("desktop-packages", "installer"))
     if browser:
         required.add("installer")
     if "manager" in required or "desktop-packages" in required:
         required.add("manager-source")
+    # Quality runs all tests. Otherwise the installer job already covers
+    # test_installer_verifiers on its amd64 runner when packaging is selected.
+    workflow_tests = []
+    if "quality" not in required:
+        if ".github/workflows/promotion.yml" in paths:
+            workflow_tests.append(
+                "tests/test_release_promotion.py::"
+                "test_main_promotion_requires_the_selected_checks"
+            )
+        if (
+            ".github/workflows/test-installers.yml" in paths
+            and "installer" not in required
+        ):
+            workflow_tests.append(
+                "tests/test_installer_verifiers.py::"
+                "test_manual_installer_dispatch_uses_only_the_selected_targets"
+            )
     runners = ["ubuntu-22.04"]
     if package:
         runners.append("ubuntu-22.04-arm")
     return {
         **{job: str(job in required).lower() for job in sorted(JOBS)},
         "required": json.dumps(sorted(required)),
+        "workflow-tests": " ".join(workflow_tests),
         "installer-runners": json.dumps(runners),
         "browser": str(browser).lower(),
     }
