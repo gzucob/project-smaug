@@ -97,8 +97,8 @@ jobs:
       - name: Verify the certified snapshot before building images
         id: snapshot
         run: |
-          uv sync --frozen
-          uv run --frozen python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared"
+          uv sync --frozen --no-dev
+          uv run --no-sync python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared"
           revision=$(jq -er '.data_revision | select(test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/prepared/manifest.json")
           echo "data_revision=$revision" >> "$GITHUB_OUTPUT"
           digest=$(sha256sum "$RUNNER_TEMP/prepared/manifest.json" | cut -d ' ' -f1)
@@ -169,7 +169,7 @@ jobs:
                         --arch "$(jq -r '.include[0].arch' <<< "$MATRIX")")
             fi
           fi
-          uv run --frozen python scripts/installer/build_release.py --runtime-only "${options[@]}" \
+          uv run --no-sync python scripts/installer/build_release.py --runtime-only "${options[@]}" \
             --snapshot "$RUNNER_TEMP/prepared" --manifest-sha256 "$MANIFEST_SHA256" \
             --commit "$RELEASE_COMMIT" --version "$version" --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
           echo "backend=$BACKEND_IMAGE" >> "$GITHUB_OUTPUT"
@@ -268,8 +268,8 @@ jobs:
       - name: Build the native packages with the same snapshot in each edition
         shell: bash
         run: |
-          uv sync --frozen
-          uv run --frozen python scripts/installer/build_release.py --native-only --manifest-sha256 "$MANIFEST_SHA256" \
+          uv sync --frozen --no-dev
+          uv run --no-sync python scripts/installer/build_release.py --native-only --manifest-sha256 "$MANIFEST_SHA256" \
             --snapshot "$RUNNER_TEMP/prepared" --system "${{ matrix.system }}" --arch "${{ matrix.arch }}" \
             --commit "$RELEASE_COMMIT" --version "$RELEASE_VERSION" --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
       - name: Verify macOS disk images

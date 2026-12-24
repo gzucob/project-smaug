@@ -350,10 +350,14 @@ def test_ci_packages_only_the_runners_consumers(
 ) -> None:
     script = WORKFLOWS.parents[1] / "scripts/installer/ci-regression.sh"
     summary = tmp_path / "summary"
+    docker_log = tmp_path / "docker"
     result = subprocess.run(
         ["bash"],
         input="""
-docker() { [[ "$1 $2" != 'container inspect' ]]; }
+docker() {
+    echo "$*" >> "$DOCKER_LOG"
+    [[ "$1 $2" != 'container inspect' ]]
+}
 uv() { echo "invocation $*"; }
 uname() { echo "$MACHINE"; }
 """
@@ -362,6 +366,7 @@ uname() { echo "$MACHINE"; }
             **os.environ,
             "GITHUB_SHA": "a" * 40,
             "MACHINE": machine,
+            "DOCKER_LOG": str(docker_log),
             "GITHUB_STEP_SUMMARY": str(summary),
             "SMAUG_TEST_PACKAGES": packages,
         },
@@ -372,6 +377,24 @@ uname() { echo "$MACHINE"; }
     calls = [
         line for line in result.stdout.splitlines() if line.startswith("invocation")
     ]
+    steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["installer"][
+        "steps"
+    ]
+    image = next(
+        step["with"]
+        for step in steps
+        if step.get("with", {}).get("context") == "frontend"
+    )
+    assert image["load"]
+    assert not image.get("push")
+    assert "runner.arch" in image["cache-from"]
+    assert image["cache-from"] in image["cache-to"]
+    commands = docker_log.read_text().splitlines()
+    assert f"push {image['tags']}" in commands
+    assert not any(
+        cmd.startswith("build ") and image["tags"] in cmd for cmd in commands
+    )
+    assert all(call.startswith("invocation run --no-sync ") for call in calls)
     assert calls[0].endswith(
         f"--test-runtime --runtime-only --system linux --arch {arch}"
     )

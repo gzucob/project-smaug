@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# CI-only registry and images for the packaged installation regression.
+# CI loads the frontend image and syncs the locked Python environment first.
+# Both images still pass through the local registry for digest-based installs.
 set -euo pipefail
 registry="smaug-installer-ci-registry-$RANDOM-$RANDOM"
 if docker container inspect "$registry" >/dev/null 2>&1; then
@@ -21,7 +22,6 @@ measure() {
 }
 
 measure "Backend build" docker build --build-arg "APPLICATION_COMMIT=$GITHUB_SHA" -t 127.0.0.1:5501/smaug-backend:ci .
-measure "Frontend build" docker build -t 127.0.0.1:5501/smaug-frontend:ci frontend
 measure "Backend push" docker push 127.0.0.1:5501/smaug-backend:ci
 measure "Frontend push" docker push 127.0.0.1:5501/smaug-frontend:ci
 backend=$(docker image inspect 127.0.0.1:5501/smaug-backend:ci --format '{{index .RepoDigests 0}}')
@@ -32,7 +32,7 @@ case "$(uname -m)" in
   aarch64|arm64) arch=arm64 ;;
   *) echo "Unsupported regression runner" >&2; exit 1 ;;
 esac
-build=(uv run --frozen python scripts/installer/build_release.py --test-fixture
+build=(uv run --no-sync python scripts/installer/build_release.py --test-fixture
        --commit "$GITHUB_SHA" --version "$version" --backend "$backend" --frontend "$frontend")
 measure "Linux runtime" "${build[@]}" --test-runtime --runtime-only --system linux --arch "$arch"
 if [[ "${SMAUG_TEST_PACKAGES:-true}" == true ]]; then
@@ -47,4 +47,4 @@ if [[ "${SMAUG_TEST_PACKAGES:-true}" == true ]]; then
     done
   fi
 fi
-measure "Installation regression" uv run python scripts/installer/installation_regression.py --bundles dist/installers
+measure "Installation regression" uv run --no-sync python scripts/installer/installation_regression.py --bundles dist/installers

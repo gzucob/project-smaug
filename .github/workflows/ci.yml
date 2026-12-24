@@ -102,15 +102,15 @@ jobs:
       - name: Sync deps
         run: uv sync --frozen
       - name: Ruff lint
-        run: uv run ruff check .
+        run: uv run --no-sync ruff check .
       - name: Ruff format
-        run: uv run ruff format --check .
+        run: uv run --no-sync ruff format --check .
       - name: Import architecture
-        run: uv run lint-imports --no-cache
+        run: uv run --no-sync lint-imports --no-cache
       - name: Mypy
-        run: uv run mypy src
+        run: uv run --no-sync mypy src
       - name: Pytest
-        run: uv run pytest
+        run: uv run --no-sync pytest
 
   frontend:
     needs: changes
@@ -169,8 +169,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.2'
-          cache: false
-      - run: go test ./...
+          cache: true
+          cache-dependency-path: installer/go.mod
+      # Reuse compiled packages, but execute the suite on every runner.
+      - run: go test -count=1 ./...
       - run: go vet ./...
       - uses: actions/setup-node@v4
         with:
@@ -214,25 +216,47 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.2'
-          cache: false
+          cache: true
+          # Cross-compilation populates a different cache from native Go tests.
+          cache-dependency-path: |
+            installer/go.mod
+            scripts/installer/ci-regression.sh
       - run: uv sync --frozen
       - name: Test Python packaging and snapshot tooling
         if: matrix.runner == 'ubuntu-22.04' && needs.quality.result == 'skipped'
         run: >-
-          uv run pytest tests/test_distribution_snapshot.py tests/test_build_release.py
+          uv run --no-sync pytest tests/test_distribution_snapshot.py tests/test_build_release.py
           tests/test_installer_verifiers.py tests/test_stage_snapshot.py
       - uses: actions/setup-node@v4
         if: env.SMAUG_TEST_INSTALLED_BROWSER == '1'
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Install the browser for the Next.js regression
         if: env.SMAUG_TEST_INSTALLED_BROWSER == '1'
         working-directory: frontend
         run: |
           export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/smaug-browsers"
           echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
-          npm ci
+          npm ci --prefer-offline
           npx --no-install playwright install --with-deps --only-shell chromium
+      # Keep the commit-specific backend on the runner's default Docker builder.
+      - uses: docker/setup-buildx-action@v3
+        id: builder
+        with:
+          use: false
+      - name: Build the regression frontend
+        uses: docker/build-push-action@v6
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        with:
+          builder: ${{ steps.builder.outputs.name }}
+          context: frontend
+          tags: 127.0.0.1:5501/smaug-frontend:ci
+          load: true
+          cache-from: type=gha,scope=ci-frontend-${{ runner.arch }}
+          cache-to: type=gha,scope=ci-frontend-${{ runner.arch }},mode=min,ignore-error=true
       - run: bash scripts/installer/ci-regression.sh
       - uses: actions/upload-artifact@v4
         if: matrix.runner == 'ubuntu-22.04' && needs.changes.outputs.desktop-packages == 'true'
@@ -279,7 +303,8 @@ jobs:
         if: runner.os == 'Windows'
         with:
           go-version: '1.27.2'
-          cache: false
+          cache: true
+          cache-dependency-path: installer/go.mod
       - name: Exercise Windows desktop launchers
         if: runner.os == 'Windows'
         run: ./scripts/installer/verify_windows_gui.ps1 -InputDirectory dist/installers
