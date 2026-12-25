@@ -81,6 +81,9 @@ def installation_status(
                     "Use the original package for this installation."
                 )
             state.require_edition(edition)
+            if state.pending or state.active:
+                typer.echo("runtime")
+                return
             status = {
                 "reserved": "reserved",
                 "preparing": "pending",

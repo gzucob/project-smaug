@@ -24,6 +24,7 @@ from smaug.shared.infrastructure.installation_postgres import (
     postgres_receipt,
 )
 from smaug.shared.infrastructure.installation_prepare import prepare_databases
+from smaug.shared.infrastructure.upgrade_postgres import UpgradePostgres
 from smaug.shared.installation_state import (
     Edition,
     InstallationError,
@@ -140,6 +141,47 @@ async def installation_targets(
             _postgres_tool("psql", postgres_uri, "-c", f"DROP DATABASE {builder_db}")
     finally:
         _postgres_tool("psql", postgres_uri, "-c", f"DROP DATABASE {target_db}")
+
+
+async def test_upgrade_restores_previous_schema_and_portfolio(
+    installation_targets: tuple[Settings, Path, Path],
+) -> None:
+    settings, _, root = installation_targets
+    uri = settings.postgres_uri
+    db = UpgradePostgres(uri, root, uuid4())
+    _postgres_tool(
+        "psql",
+        uri,
+        "-c",
+        "CREATE TABLE portfolio(ticker text PRIMARY KEY);"
+        "INSERT INTO portfolio VALUES ('PETR4');"
+        "CREATE TABLE alembic_version(version_num text PRIMARY KEY);"
+        "INSERT INTO alembic_version VALUES ('original');",
+    )
+    before = db.inspect(17)
+    digest = db.backup("original")
+    _postgres_tool(
+        "psql",
+        uri,
+        "-c",
+        "DELETE FROM portfolio; CREATE TABLE added(id int);"
+        "UPDATE alembic_version SET version_num='failed';",
+    )
+    with pytest.raises(InstallationError, match="checksum"):
+        db.recover("0" * 64)
+    db.require_schema("failed")
+    db.recover(digest)
+    db.require_schema("original")
+    assert db.inspect(17) == before
+    assert (
+        _postgres_tool(
+            "psql",
+            uri,
+            "-Atc",
+            "SELECT ticker FROM portfolio WHERE to_regclass('added') IS NULL",
+        ).stdout.strip()
+        == "PETR4"
+    )
 
 
 async def test_installation_rolls_back_verification_and_resumes_after_commit(

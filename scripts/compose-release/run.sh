@@ -9,8 +9,12 @@ if ! command -v docker >/dev/null 2>&1; then
   echo 'Docker is missing. Install Docker Desktop or Docker Engine with Compose, then retry.' >&2; exit 1
 fi
 echo "Checking files and Docker..."
-if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS
-else shasum -a 256 -c SHA256SUMS; fi
+checksums() {
+  if [ "$mode" = update ]; then grep -v '  postgres.dump$' SHA256SUMS
+  else cat SHA256SUMS; fi
+}
+if command -v sha256sum >/dev/null 2>&1; then checksums | sha256sum -c -
+else checksums | shasum -a 256 -c -; fi
 unset COMPOSE_PROFILES
 compose() { docker compose --project-name smaug-compose -f compose.yaml "$@"; }
 if ! docker info >/dev/null 2>&1; then
@@ -52,7 +56,7 @@ else
     echo 'Could not inspect installation state. Check the error above; if another installation is running, wait and retry. Preserve the volumes.' >&2; exit 1;
   }
 fi
-case "$status" in full|backend) ;; reserved|pending)
+case "$status" in full|backend|runtime) ;; reserved|pending)
   if [ "$mode" = update ]; then echo 'Installation is incomplete. Run install to resume.' >&2; exit 1; fi;;
   *) echo 'Unrecognized installation state.' >&2; exit 1;;
 esac
@@ -61,12 +65,58 @@ if [ "$status" != reserved ]; then
     echo 'Installation databases are missing. Preserve the volumes and restore the missing data before retrying.' >&2; exit 1
   fi
 fi
+runtime_action() {
+  case "$1" in active|candidate|trial) ;; *) return 1;; esac
+  case "$3" in full|backend) ;; *) return 1;; esac
+  file=".smaug/$1.yaml"
+  action=$2
+  if [ "$3" = full ]; then set -- api frontend; else set -- api; fi
+  case "$action" in
+    validate)
+      runtime_compose config --quiet &&
+      runtime_compose pull --policy missing mongo postgres "$@" ;;
+    databases) runtime_compose up -d --wait mongo postgres ;;
+    stop) runtime_compose stop "$@" ;;
+    start) runtime_compose up -d --wait "$@" ;;
+    migrate) runtime_compose run --rm --no-deps -T migrate ;;
+    check) runtime_compose run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade check ;;
+    probe)
+      runtime_compose run --rm --no-deps -T cli check-installation &&
+      runtime_compose exec -T api python -m smaug.entrypoints.runtime_upgrade probe ;;
+    *) return 1 ;;
+  esac
+}
+runtime_compose() { docker compose --project-name smaug-compose -f "$file" --profile full "$@"; }
+run_runtime() {
+  docker volume inspect smaug-compose_sources smaug-compose_cache >/dev/null
+  scratch=$(mktemp -d)
+  trap 'rm -f "$scratch/reply"; rmdir "$scratch"' EXIT
+  mkfifo "$scratch/reply"
+  compose run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade "$mode" "$edition" <"$scratch/reply" |
+  (
+    exec 3>"$scratch/reply"
+    while read -r name step selected; do
+      if [ "$name" = done ]; then exit 0; fi
+      if runtime_action "$name" "$step" "$selected" </dev/null; then
+        echo ok >&3
+      else
+        echo failed >&3
+      fi
+    done
+    echo 'Upgrade interrupted. Preserve the volumes and rerun update.' >&2
+    exit 1
+  )
+  echo 'Smaug is ready.'
+}
+if [ "$mode" = update ] || [ "$status" = runtime ]; then
+  run_runtime
+  exit 0
+fi
 echo "Starting MongoDB and PostgreSQL..."
 if ! compose up -d --wait mongo postgres; then
   echo 'Could not start the databases. Check Docker and retry; existing data was preserved.' >&2; exit 1
 fi
 set --
-if [ "$mode" = update ]; then set -- "$@" --check-existing; fi
 if [ -n "$edition" ]; then set -- "$@" --edition "$edition"; fi
 echo "Preparing and validating saved data..."
 edition=$(compose run --rm --no-deps -T prepare "$@") || {

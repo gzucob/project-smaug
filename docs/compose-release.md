@@ -12,7 +12,10 @@ registry inspection. Supply the full certified snapshot directory and the
 published multi-platform backend and frontend image references, pinned by
 index digest. The builder verifies both payloads against the certified manifest,
 checks compatibility with the checkout, inspects all four image indexes for Linux
-AMD64 and ARM64, and writes one ZIP and its SHA-256 sidecar.
+AMD64 and ARM64, and writes one ZIP, its SHA-256 sidecar and a small
+`smaug-runtime.json` release asset. The asset contains the exact release
+manifest and Compose file from the ZIP. Publish that asset alongside the ZIP
+on the same GitHub release for updates to work. The builder does not publish it.
 
 ```sh
 uv run --frozen python -m scripts.installer.build_compose_release \
@@ -45,7 +48,8 @@ the API without pulling the frontend image. Once the API returns a populated
 analysis summary, Full opens http://localhost:3000 and Backend prints the API
 address at http://localhost:8000. For occupied ports, free the port or set
 `API_PORT` and `WEB_PORT` in the launching shell before retrying. Reuse those
-settings on subsequent launches.
+settings when resuming initial preparation. The completed installation records
+the ports and refresh settings for subsequent software upgrades.
 
 The temporary preparation task verifies the package and the database targets.
 It commits the PostgreSQL restore, schema and coverage checks, initial checkpoints
@@ -91,10 +95,42 @@ fail, check that the original package and volumes are available. Do not remove
 volumes to bypass these checks. Earlier experimental packages without an
 installation identity cannot be adopted automatically.
 
-Use Docker Desktop for routine start and stop. The `update-*` scripts currently
-validate and restart a prepared installation of the same release and edition.
-Upgrades between releases and migration from native installations belong to
-#390. The public installer remains available.
+### Upgrade the software
+
+Use Docker Desktop for routine start and stop. To explicitly change the software,
+run `update-windows.bat`, `./update-macos.command` or `./update-linux.sh` from
+the original extracted package. Keep its launcher files together if you move
+the directory. Only installations created with the upgrade-capable Compose
+package are supported. Native installations are outside this workflow.
+
+The launcher reports the installed and target versions. It checks the latest
+GitHub release, the asset digest, tag and commit ancestry, compatible database
+majors, data contracts, Compose layout, backend code and Alembic revision.
+It obtains pinned images for the installed edition before stopping the app.
+A missing asset, unsupported change or failed download leaves the current
+services available. Running an update at the current version checks readiness
+without migrating. Software upgrades never import a new seed or dump.
+
+The installation volume holds the active runtime and the recovery journal.
+Before a schema change the launcher restores a local PostgreSQL backup to a
+temporary database and verifies its revision. The candidate starts with automatic
+refresh disabled for the first checks. Both the API and an MCP stdio client must
+read persisted analyses. Full also requires a healthy frontend. After validation
+with the saved settings the new runtime becomes active. The temporary backup is
+removed after successful activation or recovery.
+
+If interrupted, keep all volumes and rerun update. A pending operation first
+restores the previous compatible schema and images without consulting GitHub.
+After recovery, run update again to request a new attempt. If recovery fails,
+retain the installation volume and its backup, correct the reported problem and
+retry. Never run `down -v`. Do not start services manually during recovery.
+
+After an upgrade use `-f .smaug/active.yaml` with `--project-name smaug-compose`
+for Compose commands such as the refresh observer above. The original
+`compose.yaml` remains the bootstrap for the scripts. To connect an MCP client
+independently of the package path, use command `docker` with arguments
+`exec -i smaug-compose-api-1 smaug-mcp`. Reconnect after service replacement.
+The client uses the running API container's version in either edition.
 
 ## Windows baseline for #387
 

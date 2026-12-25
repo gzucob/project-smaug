@@ -30,6 +30,7 @@ from smaug.shared.installation_state import (
     save_state,
 )
 from smaug.shared.price_worker import SEED_FILE
+from smaug.shared.runtime_release import RuntimeSettings
 
 _MONGO_MARKER = "__smaug_installation"
 
@@ -52,6 +53,8 @@ async def prepare_databases(
     """Bind fresh stores, verify or commit the SQL import, then register the seed."""
     if check_existing and state.phase != "ready":
         raise InstallationError("Finish the installation before running an update.")
+    if state.pending or state.active:
+        raise InstallationError("Use the runtime launcher for this installation.")
     if state.release != ReleaseBinding(
         release=release.version, manifest_digest=release.manifest_digest
     ):
@@ -137,7 +140,15 @@ async def prepare_databases(
             os.fsync(persisted.fileno())
         fsync_directory(workspace)
         await initialize_mirror(settings)
-        save_state(root, state.model_copy(update={"phase": "ready"}))
+        save_state(
+            root,
+            state.model_copy(
+                update={
+                    "phase": "ready",
+                    "settings": RuntimeSettings.from_environment(),
+                }
+            ),
+        )
 
 
 def _check_seed(workspace: Path, seed: MongoSnapshot, *, require: bool) -> None:

@@ -85,6 +85,11 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
             == metadata["payloads"][0]
         )
         manifest = json.loads(zipped.read("release-manifest.json"))
+        runtime = json.loads((archive.parent / "smaug-runtime.json").read_bytes())
+        assert runtime == {
+            "manifest": zipped.read("release-manifest.json").decode(),
+            "compose": zipped.read("compose.yaml").decode(),
+        }
         assert manifest["snapshot"] == contract
         assert manifest["files"] == {
             name: hashlib.sha256(zipped.read(name)).hexdigest()
@@ -208,6 +213,7 @@ def test_windows_launcher_reserves_and_resumes_safely(
     docker = tmp_path / "docker.cmd"
     docker.write_text(
         '@echo off\r\necho %*>>"%SMAUG_TEST_COMMANDS%"\r\n'
+        'echo %* | findstr /c:"runtime_upgrade update" >nul && goto upgrade\r\n'
         'if "%1 %2"=="volume ls" if defined EXISTING '
         "echo smaug-compose_installation\r\n"
         'if "%1 %2"=="volume ls" if defined EXISTING if not defined ONLY_STATE '
@@ -228,7 +234,15 @@ def test_windows_launcher_reserves_and_resumes_safely(
         "&& if defined PORTFAIL exit /b 1\r\n"
         'echo %* | findstr /c:"cli check-installation" >nul '
         "&& if defined PROBEFAIL exit /b 1\r\n"
-        "exit /b 0\r\n",
+        "exit /b 0\r\n"
+        ":upgrade\r\n"
+        "echo candidate validate backend\r\nset /p response=\r\n"
+        'if not "%response%"=="ok" exit /b 1\r\n'
+        "echo trial start backend\r\nset /p response=\r\n"
+        'if not "%response%"=="ok" exit /b 1\r\n'
+        "echo trial probe backend\r\nset /p response=\r\n"
+        'if not "%response%"=="ok" exit /b 1\r\n'
+        "echo done\r\nexit /b 0\r\n",
         encoding="ascii",
     )
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
@@ -287,12 +301,16 @@ def test_windows_launcher_reserves_and_resumes_safely(
     update = ["cmd", "/c", str(stage / "update-windows.bat")]
     result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "-T prepare --check-existing" in commands.read_text()
+    calls = commands.read_text()
+    assert "runtime_upgrade update" in calls
+    assert "pull --policy missing mongo postgres api" in calls
+    assert "runtime_upgrade probe" in calls
+    assert "frontend" not in calls
     commands.unlink()
     monkeypatch.setenv("PORTFAIL", "1")
     failed = subprocess.run(update, cwd=stage, capture_output=True, text=True)
     assert failed.returncode != 0
-    assert "ports" in failed.stderr
+    assert "Upgrade interrupted" in failed.stderr
     monkeypatch.delenv("PORTFAIL")
     commands.unlink()
     monkeypatch.setenv("SMAUG_TEST_EDITION", "full")
@@ -363,6 +381,10 @@ def test_posix_launcher_reserves_and_resumes_safely(
         '[ -n "${ONLY_STATE:-}" ] || echo smaug-compose_mongo-data; fi;;\n'
         '  "volume inspect"*) [ -z "${UNKNOWN:-}" ] || exit 1;;\n'
         '  *"config --images"*) echo backend-image;;\n'
+        '  *"runtime_upgrade update"*) echo "candidate validate backend"; '
+        'read -r reply && [ "$reply" = ok ] || exit 1; '
+        'echo "trial probe backend"; read -r reply && [ "$reply" = ok ] || exit 1; '
+        "echo done;;\n"
         "  run*) echo backend;;\n"
         '  *"-T prepare"*) echo backend;;\n'
         "esac\n"
@@ -383,7 +405,11 @@ def test_posix_launcher_reserves_and_resumes_safely(
     update = ["sh", str(stage / "update-linux.sh")]
     result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "-T prepare --check-existing" in commands.read_text()
+    calls = commands.read_text()
+    assert "runtime_upgrade update" in calls
+    assert "pull --policy missing mongo postgres api" in calls
+    assert "runtime_upgrade probe" in calls
+    assert "frontend" not in calls
     commands.unlink()
     monkeypatch.setenv("UNKNOWN", "1")
     assert subprocess.run(update, cwd=stage, capture_output=True).returncode != 0
