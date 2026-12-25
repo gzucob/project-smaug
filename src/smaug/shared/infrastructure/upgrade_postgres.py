@@ -64,6 +64,15 @@ class UpgradePostgres(PostgresInstallation):
             self._run("dropdb", "--if-exists", self.scratch)
             marker.unlink()
 
+    def mirror_ready(self) -> bool:
+        """The initial installation has an empty archive checkpoint."""
+        return (
+            self._query(
+                "SELECT archives::jsonb <> '{}'::jsonb FROM refresh_checkpoint WHERE id=1"
+            )
+            == "t"
+        )
+
     def backup(self, schema: str) -> str:
         size = int(self._query("SELECT pg_database_size(current_database())"))
         if shutil.disk_usage(self.path.parent).free < size * 2:

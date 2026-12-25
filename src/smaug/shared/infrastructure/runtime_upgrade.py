@@ -2,7 +2,7 @@
 
 import hashlib
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import httpx
@@ -17,37 +17,70 @@ from smaug.shared.installation_state import (
     PendingUpgrade,
     save_state,
 )
-from smaug.shared.runtime_release import Runtime, RuntimeSettings
+from smaug.shared.runtime_release import (
+    IncompatibleRuntimeError,
+    Runtime,
+    RuntimeSettings,
+)
 
 REPOSITORY = "https://api.github.com/repos/gzucob/project-smaug"
 
 
+def _releases(client: httpx.Client) -> Iterator[dict[str, object]]:
+    """Read stable releases in GitHub release order, including older pages."""
+    page = 1
+    while True:
+        releases = (
+            client.get(REPOSITORY + "/releases", params={"per_page": 100, "page": page})
+            .raise_for_status()
+            .json()
+        )
+        for release in releases:
+            if not release["draft"] and not release["prerelease"]:
+                yield release
+        if len(releases) < 100:
+            return
+        page += 1
+
+
 def published(current: Runtime) -> Runtime:
-    """Fetch only the runtime asset, bound to GitHub's digest and release tag."""
-    with httpx.Client(timeout=30, follow_redirects=True) as client:
-        release = client.get(REPOSITORY + "/releases/latest").raise_for_status().json()
-        assets = [a for a in release["assets"] if a["name"] == "smaug-runtime.json"]
-        if len(assets) != 1 or not 0 < assets[0]["size"] <= 1024 * 1024:
-            raise InstallationError("No supported runtime in the published release")
-        asset = assets[0]
-        data = client.get(asset["browser_download_url"]).raise_for_status().content
-        if (
-            len(data) != asset["size"]
-            or "sha256:" + hashlib.sha256(data).hexdigest() != asset["digest"]
-        ):
-            raise InstallationError("Runtime asset checksum mismatch")
-        candidate = Runtime.model_validate_json(data)
-        if candidate.metadata.version != release["tag_name"]:
-            raise InstallationError("Release tag mismatch")
-        current.check_successor(candidate)
-        if current.digest != candidate.digest:
+    """Skip incompatible software, never a failed authenticity check."""
+    with httpx.Client(timeout=10, follow_redirects=True) as client:
+        for release in _releases(client):
+            if release["tag_name"] == current.metadata.version:
+                return current
+            entries = release["assets"]
+            if not isinstance(entries, list):
+                raise InstallationError("Invalid release assets")
+            assets = [a for a in entries if a["name"] == "smaug-runtime.json"]
+            if not assets:
+                continue
+            if len(assets) != 1 or not 0 < assets[0]["size"] <= 1024 * 1024:
+                raise InstallationError("Invalid runtime asset")
+            asset = assets[0]
+            data = client.get(asset["browser_download_url"]).raise_for_status().content
+            if (
+                len(data) != asset["size"]
+                or "sha256:" + hashlib.sha256(data).hexdigest() != asset["digest"]
+            ):
+                raise InstallationError("Runtime asset checksum mismatch")
+            candidate = Runtime.model_validate_json(data)
+            if candidate.metadata.version != release["tag_name"]:
+                raise InstallationError("Release tag mismatch")
+            if candidate.metadata.version[:10] < current.metadata.version[:10]:
+                continue
+            try:
+                current.check_successor(candidate)
+            except IncompatibleRuntimeError:
+                continue
             pair = current.metadata.commit + "..." + candidate.metadata.commit
             comparison = client.get(
                 REPOSITORY + "/compare/" + pair, params={"per_page": 1}
             ).raise_for_status()
             if comparison.json()["status"] != "ahead":
                 raise InstallationError("Target must descend from the installed commit")
-        return candidate
+            return candidate
+    return current
 
 
 class Upgrade:
@@ -89,7 +122,7 @@ class Upgrade:
         temp.replace(self.output / (name + ".yaml"))
 
     def owners(self) -> None:
-        contract = self.active.metadata.snapshot
+        contract = self.active.metadata.software
         target = self.pg.inspect(contract.postgres_major)
         if (
             target.identity != self.state.postgres_identity
@@ -146,27 +179,59 @@ class Upgrade:
         self.persist(None)
         self.pg.path.unlink(missing_ok=True)
 
-    def run(self, update: bool) -> None:
+    def run(
+        self,
+        update: bool,
+        *,
+        first_use: bool = False,
+        confirm: Callable[[str], bool] | None = None,
+    ) -> None:
         """Regenerate transient files under the lock, including after relocation."""
         try:
-            self._run(update)
+            self._run(update, first_use, confirm)
         finally:
             for name in (
                 "candidate.json",
                 "previous-schema",
+                "previous-calculation",
                 "candidate.yaml",
                 "trial.yaml",
             ):
                 (self.output / name).unlink(missing_ok=True)
 
-    def _run(self, update: bool) -> None:
+    def _run(
+        self, update: bool, first_use: bool, confirm: Callable[[str], bool] | None
+    ) -> None:
         print("Current:", self.active.metadata.version, file=sys.stderr)
         if self.state.pending:
             with installation_source_lock(Path("/data/sources")):
                 self.recover(self.state.pending)
             print("Recovery complete. Run update again to retry.", file=sys.stderr)
             return
-        candidate = published(self.active) if update else self.active
+        # A completed upgrade may have been interrupted before file cleanup.
+        self.pg.path.unlink(missing_ok=True)
+        candidate = self.active
+        if update or first_use:
+            try:
+                candidate = published(self.active)
+            except httpx.HTTPError:
+                if not first_use:
+                    raise
+                print("Offline. Using validated local software.", file=sys.stderr)
+        previous = self.active.metadata.software.calculation_contract
+        affected = candidate.metadata.software.affected(previous)
+        if affected:
+            self.host("active", "databases")
+            self.owners()
+            if not self.pg.mirror_ready():
+                print("Waiting for the initial data sync.", file=sys.stderr)
+                if not first_use:
+                    return
+                candidate = self.active
+        if candidate != self.active and update and confirm is not None:
+            if not confirm(candidate.metadata.version):
+                print("Update cancelled.", file=sys.stderr)
+                return
         print("Target:", candidate.metadata.version, file=sys.stderr)
         old = self.active.metadata.schema_revision
         new = candidate.metadata.schema_revision
@@ -175,12 +240,15 @@ class Upgrade:
             self.owners()
             self.pg.require_schema(old)
             self.start("active")
+            if first_use:
+                self.persist(None, candidate)
             return
         self.render("candidate", candidate)
         (self.output / "candidate.json").write_text(
             candidate.model_dump_json(), encoding="utf-8"
         )
         (self.output / "previous-schema").write_text(old, encoding="ascii")
+        (self.output / "previous-calculation").write_text(previous, encoding="ascii")
         self.render("trial", candidate)
         for name in ("active", "candidate"):
             self.host(name, "validate")
@@ -193,7 +261,7 @@ class Upgrade:
             self.persist(pending)
             try:
                 self.host("active", "stop")
-                if old != new:
+                if old != new or affected:
                     pending.phase = "backing_up"
                     self.persist(pending)
                     pending.backup_digest = self.pg.backup(old)
@@ -204,6 +272,8 @@ class Upgrade:
                 if old != new:
                     self.host("candidate", "migrate")
                 self.pg.require_schema(new)
+                if affected:
+                    self.host("candidate", "recalculate")
                 pending.phase = "verifying"
                 self.persist(pending)
                 self.start("trial")

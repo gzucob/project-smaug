@@ -8,8 +8,13 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from mcp import Client, StdioServerParameters
 
+from smaug.analysis.infrastructure.software_recalculation import (
+    recalculate,
+    required_indicators,
+)
 from smaug.shared.config import get_settings
 from smaug.shared.infrastructure.runtime_upgrade import Upgrade
+from smaug.shared.infrastructure.software_status import record_runtime
 from smaug.shared.infrastructure.upgrade_postgres import UpgradePostgres
 from smaug.shared.installation_state import (
     INSTALLATION_ROOT,
@@ -19,6 +24,7 @@ from smaug.shared.installation_state import (
     load_state,
 )
 from smaug.shared.runtime_release import Runtime
+from smaug.shared.sql_db import create_engine, create_session_factory
 
 
 def check_image(package: Path, code_digest: Path = Path("/app/code_digest")) -> None:
@@ -29,11 +35,27 @@ def check_image(package: Path, code_digest: Path = Path("/app/code_digest")) -> 
     head = scripts.get_current_head()
     if (
         head != candidate.metadata.schema_revision
-        or code_digest.read_text().strip() != candidate.metadata.snapshot.code_sha256
+        or code_digest.read_text().strip() != candidate.metadata.software.code_sha256
     ):
         raise InstallationError("Backend image does not match runtime")
     # Alembic rejects revisions outside this upgrade path.
     list(scripts.iterate_revisions(head, previous))
+    required_indicators(
+        candidate.metadata.software, (package / "previous-calculation").read_text()
+    )
+
+
+async def apply_calculations(package: Path) -> None:
+    """Run the target image's registered local calculations after migrations."""
+    runtime = Runtime.model_validate_json((package / "candidate.json").read_bytes())
+    previous = (package / "previous-calculation").read_text()
+    engine = create_engine(get_settings())
+    try:
+        await recalculate(
+            create_session_factory(engine), runtime.metadata.software, previous
+        )
+    finally:
+        await engine.dispose()
 
 
 async def probe_mcp() -> None:
@@ -51,6 +73,9 @@ async def probe_mcp() -> None:
 
 
 def main(mode: str, edition: str = "") -> None:
+    if mode == "recalculate":
+        asyncio.run(apply_calculations(Path("/input")))
+        return
     if mode == "probe":
         asyncio.run(probe_mcp())
         return
@@ -72,10 +97,14 @@ def main(mode: str, edition: str = "") -> None:
             if input().rstrip("\r") != "ok":
                 raise InstallationError(f"Compose failed: {name} {action}")
 
+        def confirm(version: str) -> bool:
+            print("confirm", version, selected, flush=True)
+            return input().strip() == "ok"
+
         pg = UpgradePostgres(
             settings.postgres_uri, INSTALLATION_ROOT, state.installation_id
         )
-        Upgrade(
+        upgrade = Upgrade(
             INSTALLATION_ROOT,
             Path("/output"),
             state,
@@ -83,7 +112,13 @@ def main(mode: str, edition: str = "") -> None:
             pg,
             settings.mongo_uri,
             host,
-        ).run(mode == "update")
+        )
+        upgrade.run(
+            mode == "update",
+            first_use=mode == "install" and state.active is None,
+            confirm=confirm,
+        )
+        record_runtime(upgrade.state.active or upgrade.active)
         print("done", flush=True)
 
 

@@ -14,7 +14,7 @@ if (-not $checksums) { throw 'Empty checksum list.' }
 $checksums | ForEach-Object {
     if ($_ -cnotmatch '^[0-9a-f]{64}  [A-Za-z0-9._-]+$') { throw 'Invalid checksum entry.' }
     $parts = $_ -split '  ', 2
-    if ($Mode -eq 'update' -and $parts[1] -eq 'postgres.dump') { return }
+    if ($Mode -eq 'update' -and $parts[1] -in @('postgres.dump','snapshot-manifest.json','mongo-seed.json','verify.sql')) { return }
     $stream = [System.IO.File]::OpenRead((Join-Path $PSScriptRoot $parts[1]))
     try {
         $digest = [System.Security.Cryptography.SHA256]::Create()
@@ -75,6 +75,7 @@ function Invoke-RuntimeAction($Name, $Step, $Selected) {
         'stop' { Invoke-Docker @base stop @services }
         'start' { Invoke-Docker @base up -d --wait @services }
         'migrate' { Invoke-Docker @base run --rm --no-deps -T migrate }
+        'recalculate' { Invoke-Docker @base run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade recalculate }
         'check' { Invoke-Docker @base run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade check }
         'probe' {
             Invoke-Docker @base run --rm --no-deps -T cli check-installation
@@ -97,6 +98,12 @@ function Invoke-Runtime {
         while ($null -ne ($line = $process.StandardOutput.ReadLine())) {
             if ($line -ceq 'done') { break }
             $request = $line.Split(' ')
+            if ($request[0] -ceq 'confirm') {
+                $answer = Read-Host "Update Smaug to $($request[1])? [y/N]"
+                if ($answer -in @('y','yes','s','sim')) { $process.StandardInput.WriteLine('ok') }
+                else { $process.StandardInput.WriteLine('cancel') }
+                continue
+            }
             try {
                 Invoke-RuntimeAction @request
                 $reply = 'ok'
@@ -129,14 +136,7 @@ Write-Host "Preparing and validating saved data..."
 try { $selected = Compose run --rm --no-deps -T prepare @prepareArgs }
 catch { throw 'Preparation failed. Check the error above and run install again to resume; do not delete existing volumes.' }
 if ($selected -notin @('full', 'backend')) { throw 'Invalid edition returned by preparation.' }
-Write-Host "Starting Smaug and waiting for the API..."
-try {
-    if ($selected -eq 'full') { Compose --profile full up -d --wait api frontend }
-    else { Compose up -d --wait api }
-} catch {
-    throw 'Could not start Smaug. Check Docker and free the configured API and web ports (8000 and 3000 by default), then retry.'
-}
-Compose run --rm --no-deps -T cli check-installation
+Invoke-Runtime
 if ($selected -eq 'full') {
     $port = if ($env:WEB_PORT) { $env:WEB_PORT } else { '3000' }
     $url = "http://localhost:$port"
@@ -146,4 +146,4 @@ if ($selected -eq 'full') {
     $port = if ($env:API_PORT) { $env:API_PORT } else { '8000' }
     Write-Host "Smaug API is ready at http://localhost:$port"
 }
-Write-Host "Follow updates with docker compose --project-name smaug-compose -f compose.yaml run --rm --no-deps cli refresh-status --watch"
+Write-Host "Follow updates with docker compose --project-name smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch"

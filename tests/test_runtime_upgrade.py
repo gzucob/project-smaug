@@ -82,9 +82,17 @@ def test_published_downloads_only_runtime_and_checks_ancestry(
     comparison = {"status": "ahead"}
 
     def reply(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/latest"):
+        if request.url.path.endswith("/releases"):
             return httpx.Response(
-                200, json={"tag_name": candidate.metadata.version, "assets": [asset]}
+                200,
+                json=[
+                    {
+                        "tag_name": candidate.metadata.version,
+                        "assets": [asset],
+                        "draft": False,
+                        "prerelease": False,
+                    }
+                ],
             )
         if "/compare/" in request.url.path:
             return httpx.Response(200, json=comparison)
@@ -232,14 +240,51 @@ def test_same_version_skips_migration_and_backup(
     assert all(call.args[0] == "active" for call in upgrade.host.call_args_list)
 
 
+@pytest.mark.parametrize("schema", ["001", "003"])
+def test_calculation_upgrade_protects_database_and_runs_after_schema(
+    upgrade: upgrades.Upgrade,
+    monkeypatch: pytest.MonkeyPatch,
+    schema: str,
+) -> None:
+    from tests.test_software_updates import changed
+
+    candidate = changed(schema)
+    monkeypatch.setattr(upgrades, "published", lambda _: candidate)
+    actions: list[str] = []
+    upgrade.host = lambda name, action: actions.append(action)
+    upgrade.run(True, confirm=lambda version: version == candidate.metadata.version)
+    assert isinstance(upgrade.pg, Mock)
+    upgrade.pg.backup.assert_called_once_with("001")
+    assert actions.index("recalculate") < actions.index("probe")
+    if schema == "003":
+        assert actions.index("migrate") < actions.index("recalculate")
+    else:
+        assert "migrate" not in actions
+
+
+def test_first_use_defers_recalculation_until_mirror_is_ready(
+    upgrade: upgrades.Upgrade, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_software_updates import changed
+
+    monkeypatch.setattr(upgrades, "published", lambda _: changed())
+    assert isinstance(upgrade.pg, Mock)
+    upgrade.pg.mirror_ready.return_value = False
+    upgrade.run(False, first_use=True)
+    assert upgrade.state.active == runtime()
+    upgrade.pg.backup.assert_not_called()
+
+
 def test_candidate_checks_backend_code_and_alembic_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     candidate = runtime("b", "002")
     digest = tmp_path / "digest"
-    digest.write_text(candidate.metadata.snapshot.code_sha256)
+    digest.write_text(candidate.metadata.software.code_sha256)
     (tmp_path / "candidate.json").write_text(candidate.model_dump_json())
     (tmp_path / "previous-schema").write_text("001")
+    (tmp_path / "previous-calculation").write_text("v1")
+    monkeypatch.setattr(launcher, "required_indicators", Mock(return_value=()))
     scripts = MagicMock()
     scripts.get_current_head.return_value = "002"
     monkeypatch.setattr(launcher.ScriptDirectory, "from_config", lambda _: scripts)
@@ -284,3 +329,50 @@ def test_relocated_full_installation_uses_saved_runtime_without_network(
     assert reopened.state.edition == Edition.FULL
     assert "port: 8123" in (moved / "active.yaml").read_text()
     host.assert_called_with("active", "probe")
+
+
+def test_cancel_before_service_or_database_changes(upgrade: upgrades.Upgrade) -> None:
+    confirm = Mock(return_value=False)
+    upgrade.run(True, confirm=confirm)
+    confirm.assert_called_once_with(runtime("b").metadata.version)
+    assert isinstance(upgrade.host, Mock)
+    upgrade.host.assert_not_called()
+    assert isinstance(upgrade.pg, Mock)
+    upgrade.pg.backup.assert_not_called()
+
+
+def test_first_use_falls_back_only_on_network_failure(
+    upgrade: upgrades.Upgrade, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        upgrades, "published", Mock(side_effect=httpx.ConnectError("offline"))
+    )
+    upgrade.run(False, first_use=True)
+    assert upgrade.state.active == runtime()
+    monkeypatch.setattr(
+        upgrades, "published", Mock(side_effect=InstallationError("digest"))
+    )
+    with pytest.raises(InstallationError, match="digest"):
+        upgrade.run(False, first_use=True)
+
+
+def test_software_build_without_installer_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.installer import build_software
+
+    monkeypatch.setattr(build_software, "validate_image", lambda _: None)
+    current = runtime()
+    images = current.metadata.images
+    path = build_software.build_software(
+        tmp_path,
+        current.metadata.version,
+        current.metadata.commit,
+        images["backend"],
+        images["frontend"],
+    )
+    asset = Runtime.model_validate_json(path.read_bytes())
+    assert set(asset.metadata.files) == {"compose.yaml"}
+    assert "snapshot" not in json.loads(asset.manifest)
+    assert asset.metadata.software.code_sha256 == build_software.code_digest()
+    assert list(tmp_path.iterdir()) == [path]

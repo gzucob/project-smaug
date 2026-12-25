@@ -197,6 +197,7 @@ def _launcher_fixture(stage: Path) -> None:
             (release.ASSETS / name).read_bytes().replace(b"\r\n", b"\n")
         )
     (stage / "postgres.dump").write_text("fixture", encoding="utf-8")
+    (stage / "snapshot-manifest.json").write_text("fixture")
     (stage / "SHA256SUMS").write_text(
         "".join(f"{release.sha256(p)}  {p.name}\n" for p in stage.iterdir()),
         encoding="utf-8",
@@ -213,7 +214,8 @@ def test_windows_launcher_reserves_and_resumes_safely(
     docker = tmp_path / "docker.cmd"
     docker.write_text(
         '@echo off\r\necho %*>>"%SMAUG_TEST_COMMANDS%"\r\n'
-        'echo %* | findstr /c:"runtime_upgrade update" >nul && goto upgrade\r\n'
+        'echo %* | findstr /c:"runtime_upgrade update" '
+        '/c:"runtime_upgrade install" >nul && goto upgrade\r\n'
         'if "%1 %2"=="volume ls" if defined EXISTING '
         "echo smaug-compose_installation\r\n"
         'if "%1 %2"=="volume ls" if defined EXISTING if not defined ONLY_STATE '
@@ -299,7 +301,9 @@ def test_windows_launcher_reserves_and_resumes_safely(
     commands.unlink()
     monkeypatch.delenv("ONLY_STATE")
     update = ["cmd", "/c", str(stage / "update-windows.bat")]
+    (stage / "snapshot-manifest.json").unlink()
     result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
+    (stage / "snapshot-manifest.json").write_text("fixture")
     assert result.returncode == 0, result.stdout + result.stderr
     calls = commands.read_text()
     assert "runtime_upgrade update" in calls
@@ -381,7 +385,8 @@ def test_posix_launcher_reserves_and_resumes_safely(
         '[ -n "${ONLY_STATE:-}" ] || echo smaug-compose_mongo-data; fi;;\n'
         '  "volume inspect"*) [ -z "${UNKNOWN:-}" ] || exit 1;;\n'
         '  *"config --images"*) echo backend-image;;\n'
-        '  *"runtime_upgrade update"*) echo "candidate validate backend"; '
+        '  *"runtime_upgrade update"*|*"runtime_upgrade install"*) '
+        'echo "candidate validate backend"; '
         'read -r reply && [ "$reply" = ok ] || exit 1; '
         'echo "trial probe backend"; read -r reply && [ "$reply" = ok ] || exit 1; '
         "echo done;;\n"
@@ -403,7 +408,9 @@ def test_posix_launcher_reserves_and_resumes_safely(
     commands.unlink()
     monkeypatch.setenv("EXISTING", "1")
     update = ["sh", str(stage / "update-linux.sh")]
+    (stage / "snapshot-manifest.json").unlink()
     result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
+    (stage / "snapshot-manifest.json").write_text("fixture")
     assert result.returncode == 0, result.stdout + result.stderr
     calls = commands.read_text()
     assert "runtime_upgrade update" in calls
