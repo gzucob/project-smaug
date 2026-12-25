@@ -113,7 +113,9 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
     async def check_software() -> None:
         while True:
-            status = await asyncio.to_thread(software_status)
+            status = await asyncio.to_thread(
+                software_status, running_commit=application_commit()
+            )
             _app.state.software = status
             await asyncio.sleep(
                 30 if not status.installed else 300 if status.pending else 21600

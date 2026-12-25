@@ -28,13 +28,19 @@ def record_runtime(runtime: Runtime, path: Path = LOCAL_RUNTIME) -> None:
     temporary.replace(path)
 
 
-def software_status(path: Path = LOCAL_RUNTIME) -> SoftwareStatus:
+def software_status(
+    path: Path = LOCAL_RUNTIME, *, running_commit: str | None = None
+) -> SoftwareStatus:
     """Never block access to local data on an unavailable release service."""
     if not path.exists():
         return SoftwareStatus()
     installed = None
     try:
         current = Runtime.model_validate_json(path.read_bytes())
+        # The trial API starts before the launcher commits the new runtime.
+        # Retry locally instead of caching discovery for the previous release.
+        if running_commit is not None and current.metadata.commit != running_commit:
+            return SoftwareStatus(pending=True)
         installed = current.metadata.version
         candidate = published(current)
         return SoftwareStatus(

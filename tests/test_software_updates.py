@@ -96,6 +96,29 @@ def test_discovery_skips_incompatible_and_prerelease(
     assert runtime_upgrade.published(runtime()) == candidates[1]
 
 
+def test_notice_waits_for_activation_before_checking_releases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "runtime.json"
+    target = runtime("b")
+    discover = Mock(return_value=target)
+    monkeypatch.setattr(software_status, "published", discover)
+    software_status.record_runtime(runtime(), path)
+    commit = target.metadata.commit
+    status = software_status.software_status(path, running_commit=commit)
+    assert status.pending
+    assert status.installed is None
+    assert status.available is None
+    discover.assert_not_called()
+
+    software_status.record_runtime(target, path)
+    status = software_status.software_status(path, running_commit=commit)
+    assert status.installed == target.metadata.version
+    assert not status.pending
+    assert status.available is None
+    discover.assert_called_once_with(target)
+
+
 def test_notice_retries_unavailable_service(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
