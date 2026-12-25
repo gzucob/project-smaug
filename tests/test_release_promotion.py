@@ -20,6 +20,7 @@ INTENT = SCRIPT.with_name("promotion_intent.jq")
     ("no_release", "body", "reason"),
     [
         (False, None, ""),
+        (False, "Release scope: software", ""),
         (True, "Summary\r\nNo-release reason: update tooling\r\n", "update tooling"),
         (True, None, None),
         (True, "No-release reason:    ", None),
@@ -45,7 +46,7 @@ def test_promotion_requires_one_nonblank_reason(
         return
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
-        "mode": "no-release" if no_release else "release",
+        "mode": "no-release" if no_release else ("software" if body else "release"),
         "reason": f"No-release reason: {reason}" if reason else "",
     }
 
@@ -245,6 +246,9 @@ def test_rollback_preserves_the_previous_channel(
 @pytest.mark.parametrize(
     ("mode", "regressions", "approval", "packages", "allowed"),
     [
+        ("software", "success", "skipped", "skipped", True),
+        ("software", "failure", "skipped", "skipped", False),
+        ("software", "success", "skipped", "success", False),
         ("release", "success", "skipped", "success", True),
         ("release", "success", "skipped", "skipped", False),
         ("release", "failure", "skipped", "success", False),
@@ -274,6 +278,7 @@ def test_main_promotion_requires_the_selected_checks(
             "REGRESSIONS": regressions,
             "APPROVAL": approval,
             "PACKAGES": packages,
+            "SOFTWARE": "success" if mode == "software" else "skipped",
         },
         check=False,
     )
