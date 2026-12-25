@@ -1,10 +1,7 @@
-"""Build and verify public logical snapshots in disposable, offline Docker databases.
+"""Export approved snapshots or explicitly run offline qualification.
 
-Requires Docker, the repository's uv environment and a frozen CVM/B3 Mongo mirror
-or a previously certified snapshot.
-Never reads a source PostgreSQL database or copies a personal database wholesale.
-Only the explicitly named source Mongo container is briefly write-locked; all
-other mutations affect containers created by this process. Dumps stay outside Git.
+Export reads a dedicated, approved pair under temporary write locks.
+Only the separate qualification commands build or restore databases.
 """
 
 from __future__ import annotations
@@ -101,7 +98,7 @@ def compatibility() -> Compatibility:
 def frozen_mongo_archive(directory: Path) -> Path:
     """Check a certified input mirror without requiring its old SQL or runtime."""
     manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
-    if manifest.format_version != 1:
+    if manifest.format_version not in (1, 2):
         raise ValueError("Unsupported source snapshot format")
     expected = compatibility()
     if (
@@ -405,10 +402,15 @@ class Builder:
         )
 
     # Server metadata combines counts, BSON hashes and external source documents.
-    def inspect(self, mongo: str, postgres: str) -> dict[str, Any]:
+    def inspect(
+        self, mongo: str, postgres: str, *, approved: bool = False
+    ) -> dict[str, Any]:
         metadata = self.mongo(
             mongo,
-            r"""
+            "const approved="
+            + json.dumps(approved)
+            + ";"
+            + r"""
             const names=['raw_ingestions','ingestion_validations',
                          'source_input_archives','source_input_rows'];
             const counts=Object.fromEntries(names.map(n=>[n,db[n].countDocuments()]));
@@ -419,6 +421,8 @@ class Builder:
             if (!hashes.ok) throw Error('dbHash failed');
             const archives=db.source_input_archives.find({}, {_id:0}).sort(
                 {dataset:1,year:1,artifact_id:1}).toArray();
+            if (approved) return {coverage:counts,mongo_hashes:hashes.collections,
+                                  source_archives:archives};
             let expected=0;
             for (const a of archives) {
                 if (a.parser_version !== 'source-inputs-v1' ||
@@ -474,7 +478,7 @@ class Builder:
                 self.sql(postgres, f"SELECT count(*) FROM {table}")
             )
         self.require_ticker_sections(postgres)
-        for table in EMPTY_TABLES:
+        for table in () if approved else EMPTY_TABLES:
             if int(self.sql(postgres, f"SELECT count(*) FROM {table}")):
                 raise ValueError(f"Private/operational state in {table}")
         if int(
@@ -506,10 +510,11 @@ class Builder:
         """,
             )
         )
-        metadata["disk_bytes"] = {
-            "mongo": self.disk_bytes(mongo, "/data/db"),
-            "postgres": self.disk_bytes(postgres, "/var/lib/postgresql/data"),
-        }
+        if not approved:
+            metadata["disk_bytes"] = {
+                "mongo": self.disk_bytes(mongo, "/data/db"),
+                "postgres": self.disk_bytes(postgres, "/var/lib/postgresql/data"),
+            }
         metadata["data_revision"] = hashlib.sha256(
             json.dumps([metadata["mongo_hashes"], sql_hashes], sort_keys=True).encode()
         ).hexdigest()
@@ -977,6 +982,8 @@ def complete_validation(builder: Builder, output: Path, manifest: Manifest) -> N
 
 def validate_candidate(directory: Path, work: Path) -> None:
     manifest = verify_payloads(directory, compatibility())
+    if manifest.format_version != 1:
+        raise ValueError("Only qualification candidates support full validation")
     if manifest.validation.get("doctor_exit_status") != 0:
         raise ValueError("Candidate lacks a successful construction diagnostic")
     work.mkdir(parents=True, exist_ok=False)
@@ -1019,7 +1026,7 @@ def export_approved(args: argparse.Namespace) -> None:
                 raise ValueError("Unapproved database images")
             with builder.frozen_pair(mongo, postgres):
                 builder.check_public_source(mongo, postgres, expected.alembic_revision)
-                inventory = builder.inspect(mongo, postgres)
+                inventory = builder.inspect(mongo, postgres, approved=True)
                 if inventory["data_revision"] != approval.data_revision:
                     raise ValueError("Live pair differs from the approved revision")
                 builder.dump_pair(mongo, postgres, stage)
@@ -1068,7 +1075,7 @@ def main() -> None:
     export.add_argument("--approval", type=Path, required=True)
     export.add_argument("--approval-sha256", required=True)
     export.add_argument("--output", type=Path, required=True)
-    create = commands.add_parser("build")
+    create = commands.add_parser("build", help="Full qualification with recomputation")
     source = create.add_mutually_exclusive_group(required=True)
     source.add_argument("--source-container")
     source.add_argument(
@@ -1085,7 +1092,9 @@ def main() -> None:
         pinned = commands.add_parser(name)
         pinned.add_argument("directory", type=Path)
         pinned.add_argument("--manifest-sha256", required=True)
-    validate = commands.add_parser("validate")
+    validate = commands.add_parser(
+        "validate", help="Restore and recompute a qualification candidate"
+    )
     validate.add_argument("directory", type=Path)
     validate.add_argument("--work", type=Path, required=True)
     commands.add_parser("check-offline")
