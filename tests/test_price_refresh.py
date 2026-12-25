@@ -1,5 +1,6 @@
 """Offline recovery, interrupted runs and restart throttling."""
 
+import asyncio
 import os
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -120,15 +121,19 @@ async def test_partial_source_writes_remain_unpublished(
     publish.assert_not_awaited()
 
 
-@pytest.mark.parametrize("rebuild", [False, True])
+@pytest.mark.parametrize(
+    ("rebuild", "seeded"), [(False, True), (True, True), (True, False)]
+)
 async def test_initial_mirror_uses_paired_baseline_or_publishes_rebuilt_filings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rebuild: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rebuild: bool, seeded: bool
 ) -> None:
     from smaug.entrypoints import cli
 
     settings = Settings(
         runtime_context="installation", source_artifact_dir=str(tmp_path)
     )
+    if seeded:
+        (tmp_path / "initial-mongo-snapshot.json").write_text("certified seed")
     mongo = MagicMock()
     mongo.close = AsyncMock()
     database = mongo[settings.mongo_db]
@@ -145,6 +150,11 @@ async def test_initial_mirror_uses_paired_baseline_or_publishes_rebuilt_filings(
     monkeypatch.setattr(cli, "create_session_factory", MagicMock())
     monkeypatch.setattr(cli, "SqlRefreshCheckpoint", lambda _: checkpoints)
     monkeypatch.setattr(cli, "restore_snapshot", restore)
+
+    async def select_rebuild(workspace: Path, database: object) -> None:
+        (workspace / cli.REBUILD_FILE).touch()
+
+    monkeypatch.setattr(cli, "select_rebuild", select_rebuild)
     monkeypatch.setattr(cli, "_bootstrap_update_mirror", reingest)
     monkeypatch.setattr(cli, "_run_sync_cotahist", AsyncMock(return_value=0))
     monkeypatch.setattr(cli, "_run_sync_fundamentals", AsyncMock(return_value=0))
@@ -168,7 +178,7 @@ async def test_initial_mirror_uses_paired_baseline_or_publishes_rebuilt_filings(
         AsyncMock(return_value=RefreshScope(frozenset(), False)),
     )
     engine = MagicMock()
-    if rebuild:
+    if rebuild and seeded:
         with pytest.raises(SourceError, match="--rebuild-mirror"):
             await cli._refresh_mirrored_prices(
                 engine, MemoryStatus(), fundamentals=True
@@ -185,7 +195,7 @@ async def test_initial_mirror_uses_paired_baseline_or_publishes_rebuilt_filings(
     assert publish.await_count == 1
     scope = publish.call_args.args[-1]
     assert not scope.compare_prices
-    restore.assert_awaited_once()
+    assert restore.await_count == int(seeded)
     if rebuild:
         database["raw_ingestions"].distinct.assert_awaited_once_with(
             "cvm_code", {"source": "cvm", "http_status": 200}
@@ -839,3 +849,138 @@ async def test_partial_check_keeps_counts_and_attempt_date() -> None:
     assert repository.status.issues == (
         PriceRefreshIssue("AHEB5", "quote_unavailable"),
     )
+
+
+@pytest.mark.parametrize("failure", ["source", "publication", "interruption"])
+async def test_initial_sync_retries_after_baseline_is_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from smaug.entrypoints import cli
+    from smaug.shared.price_worker import INITIAL_SYNC_FILE
+
+    (tmp_path / "initial-mongo-snapshot.json").write_text("certified seed")
+    settings = Settings(
+        runtime_context="installation", source_artifact_dir=str(tmp_path)
+    )
+    mongo = MagicMock()
+    mongo.close = AsyncMock()
+    baseline = RefreshCheckpoint(None, {"COTAHIST:2026": "baseline"})
+    checkpoint = RefreshCheckpoint(None, {})
+
+    async def read() -> RefreshCheckpoint:
+        return checkpoint
+
+    async def save(value: RefreshCheckpoint) -> None:
+        nonlocal checkpoint
+        assert (tmp_path / INITIAL_SYNC_FILE).exists()
+        checkpoint = value
+
+    checkpoints = MagicMock(
+        read=AsyncMock(side_effect=read), save=AsyncMock(side_effect=save)
+    )
+    restore = AsyncMock()
+    cvm = AsyncMock(side_effect=[1, 0] if failure == "source" else [0, 0])
+    outcomes: list[int | Exception] = {
+        "source": [0],
+        "publication": [1, 0],
+        "interruption": [RuntimeError("interrupted"), 0],
+    }[failure]
+    publish = AsyncMock(side_effect=outcomes)
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "init_database", AsyncMock(return_value=mongo))
+    monkeypatch.setattr(cli, "create_session_factory", MagicMock())
+    monkeypatch.setattr(cli, "SqlRefreshCheckpoint", lambda _: checkpoints)
+    monkeypatch.setattr(cli, "restore_snapshot", restore)
+    monkeypatch.setattr(cli, "_run_sync_cotahist", AsyncMock(return_value=0))
+    monkeypatch.setattr(cli, "_run_sync_fundamentals", cvm)
+    monkeypatch.setattr(cli, "_publish_refresh", publish)
+    monkeypatch.setattr(
+        cli.MongoDisclosureInventory,
+        "has_unfinished_publication",
+        AsyncMock(return_value=False),
+    )
+    monkeypatch.setattr(
+        cli.MongoDisclosureInventory,
+        "issuer_errors",
+        AsyncMock(return_value=frozenset()),
+    )
+    monkeypatch.setattr(
+        MongoRefreshInputs, "checkpoint", AsyncMock(return_value=baseline)
+    )
+    monkeypatch.setattr(
+        MongoRefreshInputs,
+        "changes",
+        AsyncMock(return_value=RefreshScope(frozenset(), False)),
+    )
+
+    if failure == "interruption":
+        with pytest.raises(RuntimeError, match="interrupted"):
+            await cli._refresh_mirrored_prices(
+                MagicMock(), MemoryStatus(), fundamentals=True
+            )
+    else:
+        assert (
+            await cli._refresh_mirrored_prices(
+                MagicMock(), MemoryStatus(), fundamentals=True
+            )
+            == 1
+        )
+    assert (tmp_path / INITIAL_SYNC_FILE).exists()
+    assert checkpoint == baseline
+    if failure == "source":
+        publish.assert_not_awaited()
+    assert (
+        await cli._refresh_mirrored_prices(
+            MagicMock(), MemoryStatus(), fundamentals=True
+        )
+        == 0
+    )
+    assert not (tmp_path / INITIAL_SYNC_FILE).exists()
+    restore.assert_awaited_once()
+    assert cvm.await_count == 2
+
+
+def test_pending_initial_sync_is_bound_to_seed(tmp_path: Path) -> None:
+    from smaug.shared.price_worker import initial_sync_pending, mark_initial_sync
+
+    seed = tmp_path / "initial-mongo-snapshot.json"
+    seed.write_text("first")
+    mark_initial_sync(tmp_path)
+    assert initial_sync_pending(tmp_path)
+    seed.write_text("another")
+    with pytest.raises(ValueError, match="seed changed"):
+        initial_sync_pending(tmp_path)
+
+
+async def test_initial_worker_failure_uses_short_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from smaug.shared import price_worker
+
+    (tmp_path / price_worker.INITIAL_SYNC_FILE).touch()
+    settings = Settings(
+        runtime_context="installation", source_artifact_dir=str(tmp_path)
+    )
+    monkeypatch.setattr(price_worker, "get_settings", lambda: settings)
+    process = MagicMock(wait=AsyncMock(return_value=1))
+    monkeypatch.setattr(
+        price_worker.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)
+    )
+    delays: list[int] = []
+
+    async def sleep(delay: int) -> None:
+        delays.append(delay)
+        if len(delays) == 7:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(price_worker.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await price_worker.supervise_price_worker(3600)
+    assert delays == [10, 30, 60, 120, 240, 300, 300]
+
+
+def test_explicit_rebuild_can_mark_without_seed(tmp_path: Path) -> None:
+    from smaug.shared.price_worker import initial_sync_pending, mark_initial_sync
+
+    mark_initial_sync(tmp_path, allow_missing_seed=True)
+    assert initial_sync_pending(tmp_path)

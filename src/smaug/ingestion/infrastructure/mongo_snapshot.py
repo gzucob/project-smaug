@@ -12,9 +12,9 @@ from pydantic import BaseModel, Field
 from pymongo.asynchronous.database import AsyncDatabase
 
 from smaug.shared.errors import SourceError
+from smaug.shared.price_worker import SEED_FILE
 
 logger = logging.getLogger(__name__)
-SEED_FILE = "initial-mongo-snapshot.json"
 REBUILD_FILE = "initial-mirror-rebuild"
 COLLECTIONS = (
     "raw_ingestions",
