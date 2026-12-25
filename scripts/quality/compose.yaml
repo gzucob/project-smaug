@@ -18,7 +18,7 @@ services:
       timeout: 5s
       retries: 30
   python:
-    image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+    image: ghcr.io/astral-sh/uv:python3.13-trixie-slim
     working_dir: /repo
     volumes:
       - ../..:/repo:ro

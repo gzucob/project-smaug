@@ -70,6 +70,8 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         (["frontend/src/app/api/portfolio/[ticker]/route.ts"], CONTRACT_JOBS, True),
         (["frontend/Dockerfile"], {"frontend"} | PACKAGE_JOBS, False),
         (["Dockerfile"], {"quality"} | PACKAGE_JOBS, False),
+        (["scripts/code_digest.py"], {"quality"} | PACKAGE_JOBS, False),
+        (["scripts/compose-release/run.sh"], {"quality"}, False),
         (["docker-compose.yml"], {"quality", "frontend"}, False),
         ([".github/workflows/promotion.yml"], {"workflows"}, False),
         ([".github/workflows/test-installers.yml"], {"workflows"}, False),
