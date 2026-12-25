@@ -1,10 +1,13 @@
 param([Parameter(Mandatory=$true)][ValidateSet('install','update')][string]$Mode,
-      [ValidateSet('full','backend')][string]$Edition = 'full')
+      [ValidateSet('full','backend')][string]$Edition)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $env:COMPOSE_PROFILES = $null
 function Invoke-Docker { & docker @args; if ($LASTEXITCODE -ne 0) { throw "Docker failed ($LASTEXITCODE)" } }
 function Compose { Invoke-Docker compose --project-name smaug-compose -f compose.yaml @args }
+if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+    throw 'Docker is missing. Install Docker Desktop with Compose, then retry.'
+}
 $checksums = Get-Content -LiteralPath SHA256SUMS
 if (-not $checksums) { throw 'Empty checksum list.' }
 $checksums | ForEach-Object {
@@ -18,18 +21,64 @@ $checksums | ForEach-Object {
     } finally { $stream.Dispose() }
     if ($hash -ne $parts[0]) { throw "Checksum mismatch: $($parts[1])" }
 }
-Invoke-Docker info | Out-Null
-if ($Mode -eq 'install') {
-    $existing = @(Invoke-Docker volume ls -q --filter 'name=^smaug-compose_')
-    if ($existing.Count -gt 0) { throw 'Installation volumes already exist. Use update for an existing installation.' }
-    Compose up -d --wait mongo postgres
-    Compose run --rm --no-deps -T restore
-    Compose run --rm --no-deps -T seed
+try { Invoke-Docker info 2>$null | Out-Null }
+catch { throw 'Docker is not running or inaccessible. Start Docker Desktop and retry.' }
+try { Invoke-Docker compose version | Out-Null }
+catch { throw 'Docker Compose is missing. Install Docker Desktop with Compose and retry.' }
+$image = Compose config --images prepare
+function Status-Run { Invoke-Docker run --rm -e SMAUG_RUNTIME_CONTEXT=installation --mount 'type=volume,src=smaug-compose_installation,dst=/data/installation' --mount "type=bind,src=$PSScriptRoot,dst=/input,readonly" $image smaug installation-status @args }
+$existing = @(Invoke-Docker volume ls -q --filter 'name=^smaug-compose_')
+if ($existing.Count -eq 0) {
+    if ($Mode -eq 'update') { throw 'No installation found. Run install first.' }
+    Invoke-Docker volume create --label 'com.docker.compose.project=smaug-compose' --label 'com.docker.compose.volume=installation' smaug-compose_installation | Out-Null
+    $statusArgs = @('--reserve')
+    if ($Edition) { $statusArgs += @('--edition', $Edition) }
+    $status = Status-Run @statusArgs
+} elseif ($existing.Count -eq 1 -and $existing[0] -eq 'smaug-compose_installation') {
+    $labels = Invoke-Docker volume inspect --format '{{json .Labels}}' smaug-compose_installation | ConvertFrom-Json
+    if ($labels.'com.docker.compose.project' -ne 'smaug-compose' -or $labels.'com.docker.compose.volume' -ne 'installation') {
+        throw 'Unrecognized installation volume. Preserve it and resolve ownership before retrying.'
+    }
+    $statusArgs = @('--reserve')
+    if ($Edition) { $statusArgs += @('--edition', $Edition) }
+    try { $status = Status-Run @statusArgs }
+    catch { throw 'Could not inspect installation state. Preserve the volume and check the error above.' }
+    if ($status -ne 'reserved') { throw 'Installation databases are missing. Preserve the volume and restore the missing data before retrying.' }
 } else {
-    Invoke-Docker volume inspect smaug-compose_mongo-data smaug-compose_postgres-data | Out-Null
-    Compose up -d --wait mongo postgres
-    Compose run --rm --no-deps -T check-schema
+    try { Invoke-Docker volume inspect smaug-compose_installation 2>$null | Out-Null }
+    catch { throw 'Unrecognized installation volumes. Preserve them and resolve ownership before retrying.' }
+    $statusArgs = @()
+    if ($Edition) { $statusArgs += @('--edition', $Edition) }
+    try { $status = Status-Run @statusArgs }
+    catch { throw 'Could not inspect installation state. Check the error above; if another installation is running, wait and retry. Preserve the volumes.' }
 }
-if ($Edition -eq 'full') { Compose --profile full up -d --wait api frontend }
-else { Compose up -d --wait api }
-Write-Host 'Smaug is ready at http://localhost:8000 (Full: http://localhost:3000).'
+if ($status -notin @('full', 'backend', 'reserved', 'pending')) { throw 'Unrecognized installation state.' }
+if ($Mode -eq 'update' -and $status -in @('reserved', 'pending')) { throw 'Installation is incomplete. Run install to resume.' }
+if ($status -ne 'reserved') {
+    try { Invoke-Docker volume inspect smaug-compose_mongo-data smaug-compose_postgres-data 2>$null | Out-Null }
+    catch { throw 'Installation databases are missing. Preserve the volumes and restore the missing data before retrying.' }
+}
+try { Compose up -d --wait mongo postgres }
+catch { throw 'Could not start the databases. Check Docker and retry; existing data was preserved.' }
+$prepareArgs = @()
+if ($Mode -eq 'update') { $prepareArgs += '--check-existing' }
+if ($Edition) { $prepareArgs += @('--edition', $Edition) }
+try { $selected = Compose run --rm --no-deps -T prepare @prepareArgs }
+catch { throw 'Preparation failed. Check the error above and run install again to resume; do not delete existing volumes.' }
+if ($selected -notin @('full', 'backend')) { throw 'Invalid edition returned by preparation.' }
+try {
+    if ($selected -eq 'full') { Compose --profile full up -d --wait api frontend }
+    else { Compose up -d --wait api }
+} catch {
+    throw 'Could not start Smaug. Check Docker and free the configured API and web ports (8000 and 3000 by default), then retry.'
+}
+Compose run --rm --no-deps -T cli check-installation
+if ($selected -eq 'full') {
+    $port = if ($env:WEB_PORT) { $env:WEB_PORT } else { '3000' }
+    $url = "http://localhost:$port"
+    Write-Host "Smaug is ready at $url"
+    try { Start-Process $url } catch { Write-Warning "Open $url in your browser." }
+} else {
+    $port = if ($env:API_PORT) { $env:API_PORT } else { '8000' }
+    Write-Host "Smaug API is ready at http://localhost:$port"
+}

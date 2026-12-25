@@ -96,7 +96,9 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
         if path in CONTRACT_FILES or path.startswith("frontend/src/app/api/"):
             required.update(("quality", "frontend"))
             browser = True
-        if path.startswith(("src/", "tests/", "alembic/")) or path in {
+        if path.startswith(
+            ("src/", "tests/", "alembic/", "scripts/compose-release/")
+        ) or path in {
             ".importlinter",
             ".python-version",
             "alembic.ini",
@@ -139,7 +141,12 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             "frontend/.dockerignore",
         }:
             package = True
-        if path in {"Dockerfile", ".dockerignore", "LICENSE"}:
+        if path in {
+            "Dockerfile",
+            ".dockerignore",
+            "LICENSE",
+            "scripts/code_digest.py",
+        }:
             required.add("quality")
             package = True
         if path in {"docker-compose.yml", ".env.example"}:

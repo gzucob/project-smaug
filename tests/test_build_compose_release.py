@@ -1,5 +1,6 @@
 """The Compose candidate binds its contents to a certified snapshot."""
 
+import base64
 import hashlib
 import json
 import os
@@ -175,137 +176,219 @@ def test_corrupt_paired_mongo_is_rejected_by_snapshot_verifier(
     assert not (tmp_path / "out").exists()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows launcher regression")
-def test_windows_launcher_with_accented_path_and_backend(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    stage = tmp_path / "Espaço de instalação"
+def _launcher_fixture(stage: Path) -> None:
     stage.mkdir()
-    for name in ("run.ps1", "install-windows.bat", "update-windows.bat"):
-        shutil.copyfile(release.ASSETS / name, stage / name)
     for name in (
-        "postgres.dump",
-        "verify.sql",
-        "mongo-seed.json",
-        "schema.txt",
-        "compose.yaml",
+        "run.ps1",
+        "run.sh",
+        "install-windows.bat",
+        "update-windows.bat",
+        "install-linux.sh",
+        "update-linux.sh",
+        "install-macos.command",
     ):
-        (stage / name).write_text("fixture", encoding="utf-8")
+        # Match the ZIP builder even on a Windows checkout mounted into Linux.
+        (stage / name).write_bytes(
+            (release.ASSETS / name).read_bytes().replace(b"\r\n", b"\n")
+        )
+    (stage / "postgres.dump").write_text("fixture", encoding="utf-8")
     (stage / "SHA256SUMS").write_text(
         "".join(f"{release.sha256(p)}  {p.name}\n" for p in stage.iterdir()),
         encoding="utf-8",
     )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows launcher regression")
+def test_windows_launcher_reserves_and_resumes_safely(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = tmp_path / "Espa\u00e7o de instala\u00e7\u00e3o"
+    _launcher_fixture(stage)
     commands = tmp_path / "commands.txt"
     docker = tmp_path / "docker.cmd"
     docker.write_text(
         '@echo off\r\necho %*>>"%SMAUG_TEST_COMMANDS%"\r\n'
-        'if "%1 %2"=="volume inspect" if defined MISSING exit /b 1\r\n'
+        'if "%1 %2"=="volume ls" if defined EXISTING '
+        "echo smaug-compose_installation\r\n"
+        'if "%1 %2"=="volume ls" if defined EXISTING if not defined ONLY_STATE '
+        "echo smaug-compose_mongo-data\r\n"
+        'if "%1 %2"=="volume inspect" if defined UNKNOWN exit /b 1\r\n'
+        'if "%1 %2"=="volume inspect" if defined ONLY_STATE '
+        'echo {"com.docker.compose.project":"smaug-compose",'
+        '"com.docker.compose.volume":"installation"}\r\n'
+        'if "%1"=="info" if defined STOPPED exit /b 1\r\n'
+        'echo %* | findstr /c:"config --images" >nul && echo backend-image\r\n'
+        'if "%1"=="run" if defined ONLY_STATE echo %SMAUG_TEST_STATUS%\r\n'
+        'if "%1"=="run" if not defined ONLY_STATE if defined EXISTING '
+        "echo %SMAUG_TEST_EDITION%\r\n"
+        'if "%1"=="run" if not defined ONLY_STATE if not defined EXISTING '
+        "echo reserved\r\n"
+        'echo %* | findstr /c:"-T prepare" >nul && echo %SMAUG_TEST_EDITION%\r\n'
+        'echo %* | findstr /c:"up -d --wait api" >nul '
+        "&& if defined PORTFAIL exit /b 1\r\n"
+        'echo %* | findstr /c:"cli check-installation" >nul '
+        "&& if defined PROBEFAIL exit /b 1\r\n"
         "exit /b 0\r\n",
         encoding="ascii",
     )
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("SMAUG_TEST_COMMANDS", str(commands))
-    result = subprocess.run(
-        ["cmd", "/c", str(stage / "install-windows.bat"), "backend"],
+    monkeypatch.setenv("SMAUG_TEST_EDITION", "backend")
+    install = ["cmd", "/c", str(stage / "install-windows.bat"), "backend"]
+    result = subprocess.run(install, cwd=stage, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = commands.read_text(encoding="utf-8")
+    assert "installation-status --reserve --edition backend" in calls
+    assert "-T prepare --edition backend" in calls
+    assert "-T cli check-installation" in calls
+    assert "frontend" not in calls
+    commands.unlink()
+    monkeypatch.setenv("STOPPED", "1")
+    stopped = subprocess.run(install, cwd=stage, capture_output=True, text=True)
+    assert stopped.returncode != 0
+    assert "Start Docker" in stopped.stderr
+    assert "up -d" not in commands.read_text()
+    monkeypatch.delenv("STOPPED")
+    commands.unlink()
+    missing_command = (
+        "function global:Get-Command { param($Name) if ($Name -eq 'docker') "
+        "{ return }; Microsoft.PowerShell.Core\\Get-Command $Name }; "
+        "& (Join-Path (Get-Location) 'run.ps1') install"
+    )
+    encoded_missing = base64.b64encode(missing_command.encode("utf-16le")).decode()
+    missing = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            encoded_missing,
+        ],
         cwd=stage,
         capture_output=True,
         text=True,
     )
+    assert missing.returncode != 0
+    assert "Docker is missing" in missing.stderr
+    assert not commands.exists()
+    monkeypatch.setenv("EXISTING", "1")
+    monkeypatch.setenv("ONLY_STATE", "1")
+    monkeypatch.setenv("SMAUG_TEST_STATUS", "reserved")
+    resumed = subprocess.run(install, cwd=stage, capture_output=True, text=True)
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert "installation-status --reserve" in commands.read_text()
+    commands.unlink()
+    monkeypatch.setenv("SMAUG_TEST_STATUS", "backend")
+    assert subprocess.run(install, cwd=stage, capture_output=True).returncode != 0
+    assert "up -d" not in commands.read_text()
+    commands.unlink()
+    monkeypatch.delenv("ONLY_STATE")
+    update = ["cmd", "/c", str(stage / "update-windows.bat")]
+    result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    calls = commands.read_text(encoding="utf-8")
-    assert "run --rm --no-deps -T restore" in calls
-    assert "run --rm --no-deps -T seed" in calls
-    assert "frontend" not in calls
+    assert "-T prepare --check-existing" in commands.read_text()
     commands.unlink()
-    update = ["cmd", "/c", str(stage / "update-windows.bat"), "full"]
-    subprocess.run(update, cwd=stage, check=True, capture_output=True)
-    calls = commands.read_text()
-    assert "check-schema" in calls
-    assert "frontend" in calls
-    assert "restore" not in calls
+    monkeypatch.setenv("PORTFAIL", "1")
+    failed = subprocess.run(update, cwd=stage, capture_output=True, text=True)
+    assert failed.returncode != 0
+    assert "ports" in failed.stderr
+    monkeypatch.delenv("PORTFAIL")
     commands.unlink()
-    monkeypatch.setenv("MISSING", "1")
+    monkeypatch.setenv("SMAUG_TEST_EDITION", "full")
+    browser = tmp_path / "browser.txt"
+    monkeypatch.setenv("SMAUG_TEST_BROWSER", str(browser))
+    command = (
+        "function global:Start-Process { param($url) "
+        "Set-Content -LiteralPath $env:SMAUG_TEST_BROWSER -Value $url }; "
+        "& (Join-Path (Get-Location) 'run.ps1') install"
+    )
+    encoded = base64.b64encode(command.encode("utf-16le")).decode("ascii")
+    monkeypatch.setenv("PROBEFAIL", "1")
+    failed = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            encoded,
+        ],
+        cwd=stage,
+        capture_output=True,
+        text=True,
+    )
+    assert failed.returncode != 0
+    assert not browser.exists()
+    monkeypatch.delenv("PROBEFAIL")
+    succeeded = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            encoded,
+        ],
+        cwd=stage,
+        capture_output=True,
+        text=True,
+    )
+    assert succeeded.returncode == 0, succeeded.stdout + succeeded.stderr
+    assert browser.read_text().strip() == "http://localhost:3000"
+    commands.unlink()
+    monkeypatch.setenv("UNKNOWN", "1")
     assert subprocess.run(update, cwd=stage, capture_output=True).returncode != 0
     assert "up -d" not in commands.read_text()
     commands.unlink()
     (stage / "postgres.dump").write_bytes(b"modified")
-    assert subprocess.run(update, cwd=stage, capture_output=True).returncode != 0
+    assert subprocess.run(install, cwd=stage, capture_output=True).returncode != 0
     assert not commands.exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX launcher regression")
-def test_extracted_posix_launchers_install_update_and_reject_corruption(
+def test_posix_launcher_reserves_and_resumes_safely(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = tmp_path / "snapshot"
-    source.mkdir()
-    metadata = {
-        "payloads": [
-            {"name": "mongo.archive.xz", "size_bytes": 1, "sha256": "d" * 64},
-            {
-                "name": "postgres.dump",
-                "size_bytes": 4,
-                "sha256": hashlib.sha256(b"dump").hexdigest(),
-            },
-        ],
-        "coverage": dict.fromkeys(release.TABLES, 7),
-        "compatibility": {"alembic_revision": "abcd"},
-    }
-    (source / "manifest.json").write_text(json.dumps(metadata))
-    (source / "postgres.dump").write_bytes(b"dump")
-    monkeypatch.setattr(
-        release,
-        "snapshot_contract",
-        lambda _: {
-            "mongo_image": "mongo@sha256:" + "1" * 64,
-            "postgres_image": "postgres@sha256:" + "2" * 64,
-            "mongo_major": 8,
-            "manifest_sha256": release.sha256(source / "manifest.json"),
-        },
-    )
-    monkeypatch.setattr(release, "validate_image", lambda _: None)
-    archive = release.build_package(
-        source, tmp_path / "output", VERSION, COMMIT, BACKEND, FRONTEND
-    )
-    stage = tmp_path / "Espaço de instalação"
-    with zipfile.ZipFile(archive) as zipped:
-        zipped.extractall(stage)
-        for info in zipped.infolist():
-            (stage / info.filename).chmod(info.external_attr >> 16 & 0o777)
+    stage = tmp_path / "Espa\u00e7o de instala\u00e7\u00e3o"
+    _launcher_fixture(stage)
     commands = tmp_path / "commands"
     docker = tmp_path / "docker"
     docker.write_text(
-        '#!/bin/sh\necho "$*" >> "$SMAUG_TEST_COMMANDS"\n'
-        '[ "$1 $2" != "volume inspect" ] || [ "${MISSING:-0}" != 1 ]\n'
+        "#!/bin/sh\n"
+        'echo "$*" >> "$SMAUG_TEST_COMMANDS"\n'
+        'case "$*" in\n'
+        '  "volume ls"*) if [ -n "${EXISTING:-}" ]; then '
+        "echo smaug-compose_installation; "
+        '[ -n "${ONLY_STATE:-}" ] || echo smaug-compose_mongo-data; fi;;\n'
+        '  "volume inspect"*) [ -z "${UNKNOWN:-}" ] || exit 1;;\n'
+        '  *"config --images"*) echo backend-image;;\n'
+        "  run*) echo backend;;\n"
+        '  *"-T prepare"*) echo backend;;\n'
+        "esac\n"
     )
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("SMAUG_TEST_COMMANDS", str(commands))
-    for script in ("install-linux.sh", "install-macos.command"):
-        subprocess.run(
-            [str(stage / script), "backend"], cwd=stage, check=True, capture_output=True
-        )
+    install = ["sh", str(stage / "install-linux.sh"), "backend"]
+    result = subprocess.run(install, cwd=stage, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
     calls = commands.read_text()
-    assert "run --rm --no-deps -T restore" in calls
-    assert "run --rm --no-deps -T seed" in calls
+    assert "installation-status --reserve --edition backend" in calls
+    assert "-T prepare --edition backend" in calls
+    assert "-T cli check-installation" in calls
     assert "frontend" not in calls
     commands.unlink()
-    for script in ("update-linux.sh", "update-macos.command"):
-        subprocess.run(
-            [str(stage / script), "full"], cwd=stage, check=True, capture_output=True
-        )
-    assert "check-schema" in commands.read_text()
+    monkeypatch.setenv("EXISTING", "1")
+    update = ["sh", str(stage / "update-linux.sh")]
+    result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "-T prepare --check-existing" in commands.read_text()
     commands.unlink()
-    monkeypatch.setenv("MISSING", "1")
-    failed = subprocess.run(
-        [str(stage / "update-linux.sh")], cwd=stage, capture_output=True
-    )
-    assert failed.returncode != 0
+    monkeypatch.setenv("UNKNOWN", "1")
+    assert subprocess.run(update, cwd=stage, capture_output=True).returncode != 0
     assert "up -d" not in commands.read_text()
     commands.unlink()
-    (stage / "postgres.dump").write_bytes(b"corrupt")
-    failed = subprocess.run(
-        [str(stage / "install-linux.sh")], cwd=stage, capture_output=True
-    )
-    assert failed.returncode != 0
+    (stage / "postgres.dump").write_bytes(b"modified")
+    assert subprocess.run(install, cwd=stage, capture_output=True).returncode != 0
     assert not commands.exists()

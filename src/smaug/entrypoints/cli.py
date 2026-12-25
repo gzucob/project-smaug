@@ -109,6 +109,10 @@ from smaug.analysis.infrastructure.succession import (
     CodeSuccession,
     SuccessionPriceProvider,
 )
+from smaug.entrypoints.prepare_installation import (
+    installation_status,
+    prepare_installation,
+)
 from smaug.ingestion.application.disclosures import (
     SyncFinancialDisclosures,
     sync_identity_archives,
@@ -305,6 +309,11 @@ from smaug.shared.events import EventBus
 from smaug.shared.local_artifacts import LocalSourceArtifactStore
 from smaug.shared.logging import get_logger
 from smaug.shared.preparation import PreparationStep, prepare_data
+from smaug.shared.price_worker import (
+    INITIAL_SYNC_FILE,
+    initial_sync_pending,
+    mark_initial_sync,
+)
 from smaug.shared.source_inputs import MongoSourceInputs, SourceCollection
 from smaug.shared.sql_db import create_engine, create_session_factory
 
@@ -399,6 +408,31 @@ def _retained_sources[**P](
 
 
 app = typer.Typer(help="smaug — CVM/B3 ingestion and indicator analysis.")
+app.command("installation-status")(installation_status)
+app.command("prepare-installation")(prepare_installation)
+
+
+@app.command("check-installation")
+def check_installation() -> None:
+    """Confirm the Compose API can serve persisted analyses before opening Full."""
+    try:
+        with httpx.Client(
+            base_url="http://api:8000", timeout=30, trust_env=False
+        ) as api:
+            status = api.get("/ready").raise_for_status().json()
+            if status.get("data") != "prepared":
+                raise ValueError("no prepared analyses")
+            summaries = api.get("/analysis/summary").raise_for_status().json()
+            if not isinstance(summaries, list) or not any(
+                isinstance(row, dict)
+                and row.get("ticker")
+                and row.get("reference_date")
+                for row in summaries
+            ):
+                raise ValueError("empty analysis summary")
+    except (httpx.HTTPError, ValueError) as exc:
+        typer.echo(f"Could not read prepared analyses: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 @app.command("mirror-inputs")
@@ -2588,10 +2622,19 @@ async def _refresh_mirrored_prices(
                 raise SourceError("Use smaug prepare to rebuild an existing mirror")
             await select_rebuild(workspace, database)
         if initializing:
+            mark_initial_sync(
+                workspace,
+                allow_missing_seed=rebuild_mirror
+                or (workspace / REBUILD_FILE).exists(),
+            )
+        pending = settings.runtime_context == "installation" and initial_sync_pending(
+            workspace
+        )
+        if pending and not fundamentals:
+            raise SourceError("run sync-updates to initialize the source mirror")
+        if initializing:
             # The empty checkpoint survives interruption. Do not run a price-only
             # publication over a mirror that has yet to acquire accounting evidence.
-            if not fundamentals:
-                raise SourceError("run sync-updates to initialize the source mirror")
             if (workspace / REBUILD_FILE).exists():
                 result = await _bootstrap_update_mirror(settings)
                 if result:
@@ -2614,9 +2657,9 @@ async def _refresh_mirrored_prices(
                 # inputs. Compare network updates against the restored baseline.
                 previous = await inputs.checkpoint()
                 await checkpoints.save(previous)
-        return await refresh_incrementally(
+        result = await refresh_incrementally(
             previous,
-            require_all_sources=initializing,
+            require_all_sources=pending,
             sync_prices=sync_prices,
             sync_fundamentals=_run_sync_fundamentals if fundamentals else None,
             checkpoint=inputs.checkpoint,
@@ -2626,6 +2669,9 @@ async def _refresh_mirrored_prices(
                 _publish_refresh, engine, status, previous, section_database=database
             ),
         )
+        if pending and result == 0:
+            (workspace / INITIAL_SYNC_FILE).unlink()
+        return result
     finally:
         await mongo.close()
 

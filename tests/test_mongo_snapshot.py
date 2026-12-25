@@ -2,6 +2,7 @@
 
 import hashlib
 import lzma
+from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -134,3 +135,125 @@ async def test_snapshot_interruption_can_resume_or_rebuild(
         assert collections == set(seed.COLLECTIONS)
     download.assert_awaited_once()
     import_archive.assert_awaited_once()
+
+
+async def test_interrupted_download_removes_partial_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Interrupted(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b"partial"
+            raise httpx.ReadError("offline")
+
+    attempts = 0
+    async_client = httpx.AsyncClient
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(200, stream=Interrupted(), request=request)
+        return httpx.Response(200, content=PAYLOAD, request=request)
+
+    monkeypatch.setattr(
+        seed.httpx,
+        "AsyncClient",
+        lambda **options: async_client(
+            transport=httpx.MockTransport(respond), **options
+        ),
+    )
+    archive = tmp_path / "mongo.archive.xz"
+    with pytest.raises(httpx.ReadError, match="offline"):
+        await seed._download(snapshot(), archive)
+    assert not list(tmp_path.iterdir())
+    await seed._download(snapshot(), archive)
+    assert archive.read_bytes() == PAYLOAD
+    assert attempts == 2
+
+
+async def test_offline_reuse_rechecks_archive_and_discards_corruption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "mongo.archive.xz"
+    archive.write_bytes(PAYLOAD)
+    async_client = httpx.AsyncClient
+    requests = 0
+
+    def offline(request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        raise httpx.ConnectError("offline", request=request)
+
+    monkeypatch.setattr(
+        seed.httpx,
+        "AsyncClient",
+        lambda **options: async_client(
+            transport=httpx.MockTransport(offline), **options
+        ),
+    )
+    await seed._download(snapshot(), archive)
+    assert requests == 0
+    archive.write_bytes(b"x" * len(PAYLOAD))
+    with pytest.raises(httpx.ConnectError, match="offline"):
+        await seed._download(snapshot(), archive)
+    assert not archive.exists()
+    assert requests == 1
+
+
+async def test_failed_import_retries_after_discarding_staging_collections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    specification = snapshot()
+    seed.save_snapshot(tmp_path, specification.model_dump_json().encode())
+    database = MagicMock(name="database")
+    database.name = "smaug"
+    database.command = AsyncMock(return_value={"versionArray": [8]})
+    collections: set[str] = set()
+    database.drop_collection = AsyncMock(side_effect=collections.discard)
+    database.list_collection_names = AsyncMock(side_effect=lambda: sorted(collections))
+    database.__getitem__.side_effect = lambda name: MagicMock(
+        find_one=AsyncMock(return_value=None),
+        estimated_document_count=AsyncMock(
+            side_effect=lambda: int(name in collections)
+        ),
+    )
+
+    async def rename(_command: str, source: str, *, to: str, **_options: bool) -> None:
+        collections.remove(source.split(".", 1)[1])
+        collections.add(to.split(".", 1)[1])
+
+    database.client.admin.command = AsyncMock(side_effect=rename)
+    calls = 0
+
+    async def restore(*_args: object) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            collections.add(seed.STAGING_PREFIX + seed.COLLECTIONS[0])
+            raise SourceError("restore failed")
+        assert not collections
+        collections.update(seed.STAGING_PREFIX + name for name in seed.COLLECTIONS)
+
+    monkeypatch.setattr(seed, "_download", AsyncMock())
+    monkeypatch.setattr(seed, "_import", AsyncMock(side_effect=restore))
+    with pytest.raises(SourceError, match="restore failed"):
+        await seed.restore_snapshot(tmp_path, database, "mongodb://mongo")
+    assert not list(tmp_path.glob("*.staged"))
+    await seed.restore_snapshot(tmp_path, database, "mongodb://mongo")
+    assert collections == set(seed.COLLECTIONS)
+    assert calls == 2
+
+
+async def test_snapshot_rejects_occupied_mirror_before_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed.save_snapshot(tmp_path, snapshot().model_dump_json().encode())
+    database = MagicMock(name="database")
+    database.command = AsyncMock(return_value={"versionArray": [8]})
+    database.__getitem__.return_value.find_one = AsyncMock(return_value={"_id": 1})
+    download = AsyncMock()
+    monkeypatch.setattr(seed, "_download", download)
+    with pytest.raises(SourceError, match="empty local mirror"):
+        await seed.restore_snapshot(tmp_path, database, "mongodb://mongo")
+    download.assert_not_awaited()
+    database.drop_collection.assert_not_called()

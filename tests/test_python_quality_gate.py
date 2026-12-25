@@ -33,7 +33,10 @@ def test_quality_gate_always_cleans_its_disposable_databases(
 
     assert python_gate.main() == failure
     assert len(calls) == 3
-    assert calls[-1][-3:] == ["down", "--volumes", "--remove-orphans"]
+    assert calls[-1] == [*calls[0][:6], "down"]
+    services = Path(calls[0][5]).read_text(encoding="utf-8")
+    for path in ("/data/db", "/data/configdb", "/var/lib/postgresql/data"):
+        assert f"      - {path}\n" in services
     assert calls[0][3].startswith("smaug-quality-")
     assert calls[0][:6] == calls[-1][:6]
 

@@ -22,7 +22,8 @@ def main() -> int:
         str(ROOT / "scripts/quality/compose.yaml"),
     ]
     checks = [
-        "apt-get update -qq && apt-get install -qq -y git jq >/dev/null",
+        "apt-get update -qq && apt-get install -qq -y git jq postgresql-client-17 "
+        ">/dev/null",
         "uv sync --frozen --no-editable",
         "uv run --no-sync ruff check --no-cache .",
         "uv run --no-sync ruff format --check --no-cache .",
@@ -64,7 +65,7 @@ def main() -> int:
         status = error.returncode
     finally:
         cleanup = subprocess.run(
-            [*compose, "down", "--volumes", "--remove-orphans"],
+            [*compose, "down"],
             cwd=ROOT,
             check=False,
         )

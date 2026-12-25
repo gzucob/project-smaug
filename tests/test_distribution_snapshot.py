@@ -405,8 +405,10 @@ def test_native_budget_must_be_strictly_below_channel_limit(
 ) -> None:
     expected = make_snapshot(tmp_path)
     manifest = snapshot.verify_payloads(tmp_path, expected)
+    from smaug.shared import snapshot_contract
+
     monkeypatch.setattr(
-        snapshot, "RELEASE_ASSET_LIMIT", manifest.native_size_budget_bytes
+        snapshot_contract, "RELEASE_ASSET_LIMIT", manifest.native_size_budget_bytes
     )
     with pytest.raises(ValueError, match="exceeds"):
         snapshot.verify_payloads(tmp_path, expected)
