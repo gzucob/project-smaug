@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 from smaug.analysis.application.analyze import AnalyzePortfolioUseCase
 from smaug.analysis.application.price_history import BuildPriceHistoryUseCase
+from smaug.analysis.application.refresh_progress import RefreshProgress
 from smaug.analysis.domain.indicators import NullReason
 from smaug.analysis.domain.outcomes import AnalysisRun, AnalysisStatus
 from smaug.analysis.domain.ports import AnalysisRepository, PriceProvider
@@ -72,7 +73,17 @@ class RefreshPricesUseCase:
         groups: dict[str, list[str]] = {}
         for ticker in tickers:
             groups.setdefault((issuers or {}).get(ticker, ticker), []).append(ticker)
+        progress = (
+            RefreshProgress(self._status_repository)
+            if self._status_repository
+            else None
+        )
+        total = sum(map(len, groups.values()))
         for symbols in groups.values():
+            if progress:
+                await progress.report(
+                    "calculating_indicators", updated + unchanged, total, "tickers"
+                )
             waiting = [
                 issue
                 for symbol in symbols
@@ -138,6 +149,8 @@ class RefreshPricesUseCase:
                     _group_issues([PriceRefreshIssue(ticker, reason)], symbols)
                 )
                 logger.exception("Automatic price refresh failed for %s", ticker)
+        if progress and total:
+            await progress.report("calculating_indicators", total, total, "tickers")
         if self._status_repository is not None:
             status = await self._status_repository.read()
             await self._status_repository.save(
@@ -257,10 +270,15 @@ class CheckPricesUseCase:
         repository: PriceRefreshStatusRepository,
         refresh: Callable[[], Awaitable[int]],
         interval: timedelta,
+        *,
+        revision: Callable[[], Awaitable[str]] | None = None,
+        retry_delay: Callable[[], timedelta] | None = None,
     ) -> None:
         self._repository = repository
         self._refresh = refresh
         self._interval = interval
+        self._revision = revision
+        self._retry_delay = retry_delay
 
     async def execute(self, *, force: bool = False) -> int:
         status = await self._repository.read()
@@ -278,6 +296,16 @@ class CheckPricesUseCase:
                 status,
                 state="running",
                 started_at=now,
+                stage="pending",
+                stage_started_at=now,
+                progress_updated_at=now,
+                progress_current=None,
+                progress_total=None,
+                progress_unit=None,
+                retry_at=None,
+                error_code=None,
+                last_successful_revision=status.last_successful_revision
+                or (await self._revision() if self._revision else None),
                 updated_count=None,
                 unchanged_count=None,
                 issues=(),
@@ -292,9 +320,30 @@ class CheckPricesUseCase:
             )
             result = 1
         finished = datetime.now(UTC)
+        latest = await self._repository.read()
+        if result:
+            latest = replace(
+                latest,
+                error_code=latest.error_code or f"{latest.stage or 'refresh'}_failed",
+                retry_at=finished + self._retry_delay() if self._retry_delay else None,
+                progress_updated_at=finished,
+            )
+        else:
+            latest = replace(
+                latest,
+                stage="completed",
+                stage_started_at=finished,
+                progress_current=None,
+                progress_total=None,
+                progress_unit=None,
+                progress_updated_at=finished,
+                last_successful_revision=await self._revision()
+                if self._revision
+                else latest.last_successful_revision,
+            )
         await self._repository.save(
             replace(
-                await self._repository.read(),
+                latest,
                 state="failed" if result else "completed",
                 started_at=now,
                 checked_at=finished,
