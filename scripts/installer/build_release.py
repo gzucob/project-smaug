@@ -61,6 +61,11 @@ def snapshot_contract(
 
 
 def _manifest_contract(manifest: Path, expected: str | None) -> dict[str, str | int]:
+    # Direct script invocation starts with scripts/installer on sys.path.
+    if not __package__ and str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts.code_digest import code_digest
+
     digest = sha256(manifest)
     if expected is not None and digest != expected:
         raise ValueError("Runtime manifest differs from the certified snapshot")
@@ -72,12 +77,14 @@ def _manifest_contract(manifest: Path, expected: str | None) -> dict[str, str | 
     return {
         "manifest_sha256": digest,
         "data_revision": metadata["data_revision"],
+        # The release describes its own image. The pinned snapshot manifest
+        # retains the original producer's commit and digest.
+        "code_sha256": code_digest(ROOT),
         "mongo_image": f"mongo@{images['mongo']}",
         "postgres_image": f"postgres@{images['postgres']}",
         **{
             field: metadata["compatibility"][field]
             for field in (
-                "code_sha256",
                 "calculation_contract",
                 "source_parser",
                 "mongo_major",
