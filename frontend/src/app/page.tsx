@@ -16,10 +16,11 @@ export default async function HomePage() {
 
   return (
     <div className="page-container flex flex-col gap-8 sm:gap-12">
-      <BackgroundRefresh
-        initialRevision={revision.ok ? revision.data.revision : null}
-      />
       <div className="pt-10 pb-4 sm:pt-16 sm:pb-6">
+        <BackgroundRefresh
+          showProgress
+          initialRevision={revision.ok ? revision.data.revision : null}
+        />
         <Suspense
           fallback={<SectionPlaceholder label="Explorar empresas" tall />}
         >

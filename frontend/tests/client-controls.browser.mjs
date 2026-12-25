@@ -72,7 +72,12 @@ await measureBrowser(process.argv[2], frontend, async ({ browser, url, collect }
   await page.getByText("Nenhum ativo encontrado com esses filtros.").waitFor();
   await collect(page);
 
-  await page.route("**/api/data-revision", (route) => route.fulfill({ json: { revision: "new" } }));
+  let progress = {
+    state: "running", enabled: true, stage: "calculating_indicators", issues: [],
+    progress_current: 50, progress_total: 100, progress_unit: "tickers",
+    last_successful_revision: "snapshot",
+  };
+  await page.route("**/api/data-revision", (route) => route.fulfill({ json: { revision: "new", progress } }));
   await page.goto(fixture("refresh"));
   await page.getByRole("button", { name: "Alternar atualização" }).waitFor();
   const revision = page.waitForResponse("**/api/data-revision");
@@ -82,8 +87,24 @@ await measureBrowser(process.argv[2], frontend, async ({ browser, url, collect }
   });
   await revision;
   assert.equal(await page.locator("html").getAttribute("data-refreshes"), null);
+  await page.getByText("50 de 100 ativos").waitFor();
   await page.getByRole("textbox", { name: "Campo ativo" }).blur();
   await page.waitForFunction(() => Number(document.documentElement.dataset.refreshes) >= 1);
+  const summary = page.getByRole("button", { name: /Calculando indicadores/ });
+  await summary.press("Enter");
+  assert.equal(await summary.getAttribute("aria-expanded"), "false");
+  progress = { ...progress, stage: "restoring_mongo", progress_total: null, progress_current: null };
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.getByText("Restaurando a base de dados").waitFor();
+  assert.equal(await page.locator("progress").count(), 0);
+  progress = { ...progress, state: "failed", retry_at: new Date().toISOString() };
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.getByRole("button", { name: /Atualização interrompida/ }).click();
+  await page.getByText(/Nova tentativa prevista/).waitFor();
+  progress = { ...progress, state: "completed", stage: "completed", completed_at: new Date().toISOString() };
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.getByText(/Última atualização em/).waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-refreshes"), "1");
   await page.getByRole("button", { name: "Alternar atualização" }).click();
   await collect(page);
 

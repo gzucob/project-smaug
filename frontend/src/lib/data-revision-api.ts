@@ -1,11 +1,14 @@
-/** Same-origin revision probe for the silent background refresh component. */
-export async function fetchClientDataRevision(signal: AbortSignal): Promise<string | null> {
+import type { RefreshStatus } from "@/lib/types";
+
+export async function fetchClientDataRevision(
+  signal: AbortSignal,
+  includeProgress: boolean,
+): Promise<{ revision: string | null; progress?: RefreshStatus | null }> {
   const response = await fetch("/api/data-revision", {
     cache: "no-store",
+    headers: includeProgress ? { "X-Smaug-Progress": "1" } : {},
     signal,
   });
-  if (!response.ok) return null;
-
-  const { revision } = (await response.json()) as { revision: string | null };
-  return revision;
+  if (!response.ok) throw new Error("Revision unavailable");
+  return response.json();
 }
