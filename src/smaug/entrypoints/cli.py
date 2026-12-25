@@ -2508,6 +2508,17 @@ def refresh_status(
 
 async def _show_refresh_status(watch: bool, as_json: bool) -> None:
     settings = get_settings()
+    if settings.runtime_context == "installation" and not as_json:
+        from smaug.shared.infrastructure.software_status import software_status
+
+        software = await asyncio.to_thread(software_status)
+        if software.available:
+            typer.echo(
+                f"Smaug {software.installed} → {software.available}. "
+                "Execute o script update do seu sistema para confirmar."
+            )
+        elif software.pending:
+            typer.echo("Verificação de versão pendente.")
     engine = create_engine(settings)
     try:
         repository = SqlPriceRefreshRepository(create_session_factory(engine))

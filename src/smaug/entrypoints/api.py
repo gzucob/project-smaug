@@ -79,6 +79,7 @@ from smaug.portfolio.infrastructure.sql_repository import SqlAlchemyPortfolioRep
 from smaug.shared.build import application_commit
 from smaug.shared.config import get_settings
 from smaug.shared.errors import UnknownTickerError
+from smaug.shared.infrastructure.software_status import SoftwareStatus, software_status
 from smaug.shared.price_worker import supervise_price_worker
 from smaug.shared.readiness import ReadinessReader
 from smaug.shared.sql_db import create_engine, create_session_factory
@@ -110,6 +111,19 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await asyncio.sleep(10)
         await supervise_price_worker(_settings.price_refresh_interval_seconds)
 
+    async def check_software() -> None:
+        while True:
+            status = await asyncio.to_thread(software_status)
+            _app.state.software = status
+            await asyncio.sleep(
+                30 if not status.installed else 300 if status.pending else 21600
+            )
+
+    discovery = (
+        asyncio.create_task(check_software())
+        if _settings.runtime_context == "installation"
+        else None
+    )
     worker = (
         asyncio.create_task(start_updates_when_ready())
         if _settings.auto_price_refresh
@@ -118,6 +132,10 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if discovery is not None:
+            discovery.cancel()
+            with suppress(asyncio.CancelledError):
+                await discovery
         if worker is not None:
             worker.cancel()
             with suppress(asyncio.CancelledError):
@@ -128,6 +146,14 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title="smaug — análise fundamentalista", version="0.1.0", lifespan=_lifespan
 )
+
+
+@app.get("/software/status")
+async def software_release_status(request: Request) -> SoftwareStatus:
+    """Return the last local software check without making a network request."""
+    return getattr(request.app.state, "software", SoftwareStatus())
+
+
 # The only cross-origin caller is PR 2's Next.js Route Handler proxying the
 # favorite-ticker toggle — every read stays server-side (RULES_FRONTEND), so
 # this never needs to admit a browser origin, only that one server.

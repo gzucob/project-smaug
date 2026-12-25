@@ -99,3 +99,9 @@ export function fetchPriceHistory(symbol: string): Promise<ApiResult<PriceHistor
 export const fetchPortfolioList = cache(() => get<PortfolioTicker[]>("/portfolio"));
 
 export const API_BASE = BASE;
+
+export const fetchSoftwareStatus = cache(() =>
+  get<{ installed: string | null; available: string | null; pending: boolean }>(
+    "/software/status", 2000,
+  ),
+);
