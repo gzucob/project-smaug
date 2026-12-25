@@ -191,6 +191,12 @@ def build_package(
         archive.with_name(archive.name + ".sha256").write_text(
             f"{sha256(archive)}  {archive.name}\n", encoding="utf-8"
         )
+        # GitHub publishes the digest of this small asset alongside the ZIP.
+        runtime = {
+            "manifest": manifest.read_bytes().decode(),
+            "compose": (stage / "compose.yaml").read_bytes().decode(),
+        }
+        (output / "smaug-runtime.json").write_bytes(json.dumps(runtime).encode())
     return archive
 
 

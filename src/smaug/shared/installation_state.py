@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from smaug.shared.errors import SmaugError
+from smaug.shared.runtime_release import Runtime, RuntimeSettings
 
 INSTALLATION_ROOT = Path("/data/installation")
 
@@ -34,10 +35,27 @@ class ReleaseBinding(BaseModel):
     manifest_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+class PendingUpgrade(BaseModel):
+    candidate: Runtime
+    phase: Literal[
+        "staged",
+        "backing_up",
+        "migrating",
+        "verifying",
+        "rolling_back",
+        "recovery_required",
+    ]
+    backup_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
 class InstallationState(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    format_version: Literal[1] = 1
+    format_version: Literal[1, 2] = 1
+    settings: RuntimeSettings | None = None
+    active: Runtime | None = None
+    previous: Runtime | None = None
+    pending: PendingUpgrade | None = None
     installation_id: UUID
     edition: Edition
     phase: Literal["reserved", "preparing", "ready"]
