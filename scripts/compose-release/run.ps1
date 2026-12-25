@@ -8,6 +8,7 @@ function Compose { Invoke-Docker compose --project-name smaug-compose -f compose
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     throw 'Docker is missing. Install Docker Desktop with Compose, then retry.'
 }
+Write-Host "Checking files and Docker..."
 $checksums = Get-Content -LiteralPath SHA256SUMS
 if (-not $checksums) { throw 'Empty checksum list.' }
 $checksums | ForEach-Object {
@@ -25,6 +26,7 @@ try { Invoke-Docker info 2>$null | Out-Null }
 catch { throw 'Docker is not running or inaccessible. Start Docker Desktop and retry.' }
 try { Invoke-Docker compose version | Out-Null }
 catch { throw 'Docker Compose is missing. Install Docker Desktop with Compose and retry.' }
+Write-Host "Checking images and installation..."
 $image = Compose config --images prepare
 function Status-Run { Invoke-Docker run --rm -e SMAUG_RUNTIME_CONTEXT=installation --mount 'type=volume,src=smaug-compose_installation,dst=/data/installation' --mount "type=bind,src=$PSScriptRoot,dst=/input,readonly" $image smaug installation-status @args }
 $existing = @(Invoke-Docker volume ls -q --filter 'name=^smaug-compose_')
@@ -58,14 +60,17 @@ if ($status -ne 'reserved') {
     try { Invoke-Docker volume inspect smaug-compose_mongo-data smaug-compose_postgres-data 2>$null | Out-Null }
     catch { throw 'Installation databases are missing. Preserve the volumes and restore the missing data before retrying.' }
 }
+Write-Host "Starting MongoDB and PostgreSQL..."
 try { Compose up -d --wait mongo postgres }
 catch { throw 'Could not start the databases. Check Docker and retry; existing data was preserved.' }
 $prepareArgs = @()
 if ($Mode -eq 'update') { $prepareArgs += '--check-existing' }
 if ($Edition) { $prepareArgs += @('--edition', $Edition) }
+Write-Host "Preparing and validating saved data..."
 try { $selected = Compose run --rm --no-deps -T prepare @prepareArgs }
 catch { throw 'Preparation failed. Check the error above and run install again to resume; do not delete existing volumes.' }
 if ($selected -notin @('full', 'backend')) { throw 'Invalid edition returned by preparation.' }
+Write-Host "Starting Smaug and waiting for the API..."
 try {
     if ($selected -eq 'full') { Compose --profile full up -d --wait api frontend }
     else { Compose up -d --wait api }
@@ -82,3 +87,4 @@ if ($selected -eq 'full') {
     $port = if ($env:API_PORT) { $env:API_PORT } else { '8000' }
     Write-Host "Smaug API is ready at http://localhost:$port"
 }
+Write-Host "Follow updates with docker compose --project-name smaug-compose -f compose.yaml run --rm --no-deps cli refresh-status --watch"
