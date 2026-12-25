@@ -95,15 +95,14 @@ Launcher regressions exercise the active platform's shell.
   such as implementation, documentation, or refactoring.
 - Group changes only when they are necessary to keep a commit coherent
   and functional.
-- On the branch's first push, open the pull request, as a draft if work is
-  still in progress:
+- Related commits may be pushed together before opening a pull request.
+  A draft is optional for work in progress.
 
 ```bash
 git push -u origin <branch>
 gh pr create --base develop --head <branch> --title "..." --body "..."
 ```
 
-- Push after every commit so CI runs on the current state.
 - Merge work PRs with squash and delete the remote work branch:
 
 ```bash
