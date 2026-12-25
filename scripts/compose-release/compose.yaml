@@ -71,44 +71,16 @@ services:
     environment: *backend-env
     entrypoint: [alembic]
     command: [upgrade, head]
-  restore:
-    image: ${SMAUG_POSTGRES_IMAGE:?manifest required}
-    profiles: [tools]
-    environment:
-      PGPASSWORD: smaug
-    volumes:
-      - ./postgres.dump:/input/postgres.dump:ro
-      - ./verify.sql:/input/verify.sql:ro
-    entrypoint: [sh, -ec]
-    command:
-      - >-
-        pg_restore --single-transaction --exit-on-error --no-owner --no-acl
-        -h postgres -U smaug -d smaug /input/postgres.dump &&
-        psql -X -1 -v ON_ERROR_STOP=1 -h postgres -U smaug -d smaug -f /input/verify.sql
-  seed:
+  prepare:
     image: ${SMAUG_BACKEND_IMAGE:?manifest required}
     profiles: [tools]
     environment: *backend-env
     volumes:
       - sources:/data/sources
       - cache:/data/cache
-      - ./mongo-seed.json:/input/mongo-seed.json:ro
-    entrypoint: [sh, -ec]
-    command: ["smaug init-mirror --snapshot < /input/mongo-seed.json"]
-  check-schema:
-    image: ${SMAUG_POSTGRES_IMAGE:?manifest required}
-    profiles: [tools]
-    environment:
-      PGPASSWORD: smaug
-    volumes:
-      - ./schema.txt:/input/schema.txt:ro
-    entrypoint: [sh, -ec]
-    command:
-      - >-
-        actual=$$(psql -XAt -v ON_ERROR_STOP=1 -h postgres -U smaug -d smaug
-        -c 'SELECT version_num FROM alembic_version') &&
-        test "$$actual" = "$$(cat /input/schema.txt)" ||
-        { echo 'Database schema does not match this release.' >&2; exit 1; }
+      - installation:/data/installation
+      - ./:/input:ro
+    entrypoint: [smaug, prepare-installation]
   frontend:
     image: ${SMAUG_FRONTEND_IMAGE:?manifest required}
     profiles: [full]
@@ -130,3 +102,4 @@ volumes:
   postgres-data:
   sources:
   cache:
+  installation:
