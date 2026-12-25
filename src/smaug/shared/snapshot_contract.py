@@ -6,10 +6,11 @@ import hashlib
 import json
 import lzma
 import shutil
+from datetime import datetime
 from pathlib import Path
-from typing import IO, Any, Literal
+from typing import IO, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PAYLOAD_NAMES = ("mongo.archive.xz", "postgres.dump")
 RELEASE_ASSET_LIMIT = 2 * 1024**3
@@ -43,7 +44,16 @@ class Approval(StrictModel):
     data_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
     compatibility: Compatibility
     approved_at: str = Field(min_length=1)
-    database_images: dict[str, str]
+    database_images: dict[str, Annotated[str, Field(pattern=r"^sha256:[a-f0-9]{64}$")]]
+
+    @model_validator(mode="after")
+    def validate_approval(self) -> Approval:
+        """Require both pinned database images and an unambiguous approval time."""
+        if set(self.database_images) != {"mongo", "postgres"}:
+            raise ValueError("Missing approved database images")
+        if datetime.fromisoformat(self.approved_at).tzinfo is None:
+            raise ValueError("Approval timestamp requires a timezone")
+        return self
 
 
 def check_compatibility(actual: Compatibility, expected: Compatibility) -> None:
@@ -175,7 +185,6 @@ def require_validated(manifest: Manifest) -> None:
             or approved.data_revision != manifest.data_revision
             or approved.compatibility != manifest.compatibility
             or approved.database_images != evidence["database_images"]
-            or set(approved.database_images) != {"mongo", "postgres"}
             or not manifest.source_dates
             or not manifest.source_archives
             or not manifest.sql_hashes

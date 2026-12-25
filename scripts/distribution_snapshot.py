@@ -629,7 +629,10 @@ class Builder:
         ):
             raise ValueError("Private ingestion metadata in approval database")
         tables = self.sql(
-            postgres, "SELECT tablename FROM pg_tables WHERE schemaname='public'"
+            postgres,
+            "SELECT relname FROM pg_class "
+            "WHERE relnamespace='public'::regnamespace "
+            "AND relkind IN ('r','p','v','m','f')",
         )
         if set(tables.splitlines()) != {
             *SQL_TABLE_ORDER,
@@ -992,6 +995,48 @@ def validate_candidate(directory: Path, work: Path) -> None:
         complete_validation(builder, directory.resolve(), manifest)
 
 
+def approval_sources(args: argparse.Namespace) -> tuple[str, str]:
+    """Require explicit, distinct Docker targets for the approval environment."""
+    mongo, postgres = args.mongo, args.postgres
+    if mongo == postgres or any(
+        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value)
+        for value in (mongo, postgres)
+    ):
+        raise ValueError("Expected two distinct approval container names")
+    return mongo, postgres
+
+
+def database_images(builder: Builder, mongo: str, postgres: str) -> dict[str, str]:
+    """Pin the database images used by the approved pair."""
+    return {
+        name: builder.run(["docker", "inspect", "--format", "{{.Image}}", container])
+        for name, container in (("mongo", mongo), ("postgres", postgres))
+    }
+
+
+def inventory_approval(args: argparse.Namespace) -> None:
+    """Describe an upstream candidate without granting approval or exporting files."""
+    mongo, postgres = approval_sources(args)
+    contract = compatibility()
+    with tempfile.TemporaryDirectory() as scratch:
+        builder = Builder(Path(scratch))
+        with builder.log:
+            builder.check_public_source(mongo, postgres, contract.alembic_revision)
+            inventory = builder.inspect(mongo, postgres, approved=True)
+            print(
+                json.dumps(
+                    {
+                        "status": "pending",
+                        "approved_at": None,
+                        "compatibility": contract.model_dump(),
+                        "database_images": database_images(builder, mongo, postgres),
+                        "data_revision": inventory["data_revision"],
+                    },
+                    indent=2,
+                )
+            )
+
+
 def export_approved(args: argparse.Namespace) -> None:
     """Export one approved pair without preparing or restoring any databases."""
     raw = args.approval.read_bytes()
@@ -1000,12 +1045,7 @@ def export_approved(args: argparse.Namespace) -> None:
     approval = Approval.model_validate_json(raw)
     expected = compatibility()
     check_compatibility(approval.compatibility, expected)
-    mongo, postgres = args.mongo, args.postgres
-    if mongo == postgres or any(
-        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value)
-        for value in (mongo, postgres)
-    ):
-        raise ValueError("Expected two distinct approval container names")
+    mongo, postgres = approval_sources(args)
     output = args.output.absolute()
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -1016,12 +1056,7 @@ def export_approved(args: argparse.Namespace) -> None:
         stage.mkdir()
         builder = Builder(work)
         with builder.log:
-            images = {
-                name: builder.run(
-                    ["docker", "inspect", "--format", "{{.Image}}", container]
-                )
-                for name, container in (("mongo", mongo), ("postgres", postgres))
-            }
+            images = database_images(builder, mongo, postgres)
             if images != approval.database_images:
                 raise ValueError("Unapproved database images")
             with builder.frozen_pair(mongo, postgres):
@@ -1069,6 +1104,11 @@ def export_approved(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    inventory = commands.add_parser(
+        "inventory", help="Describe a pending revision for upstream review"
+    )
+    inventory.add_argument("--mongo", required=True)
+    inventory.add_argument("--postgres", required=True)
     export = commands.add_parser("export", help="Export a dedicated approved pair")
     export.add_argument("--mongo", required=True)
     export.add_argument("--postgres", required=True)
@@ -1100,7 +1140,9 @@ def main() -> None:
     commands.add_parser("check-offline")
     commands.add_parser("prepare-histories")
     args = parser.parse_args()
-    if args.command == "export":
+    if args.command == "inventory":
+        inventory_approval(args)
+    elif args.command == "export":
         export_approved(args)
     elif args.command == "build":
         build(args)
