@@ -21,7 +21,10 @@ try {
     await page.getByRole("combobox", { name: "Buscar por ticker ou nome da empresa" }).fill("PETR4");
     await page.getByRole("option", { name: /PETR4/ }).click();
     await page.waitForURL("**/ticker/PETR4");
-    await page.getByText("n/d", { exact: true }).first().waitFor();
+    // Only the synthetic fixture guarantees a missing indicator.
+    if (mode !== "updating") {
+      await page.getByText("n/d", { exact: true }).first().waitFor();
+    }
     await page.getByRole("button", { name: "Sobre ROE", exact: true }).first().click();
     const detail = page.getByRole("dialog");
     const close = detail.getByRole("button", { name: "Fechar", exact: true });
