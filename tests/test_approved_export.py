@@ -136,3 +136,48 @@ def test_postgres_dump_excludes_personal_and_operational_rows(
     assert "--schema=public" in command
     for table in export.EMPTY_TABLES:
         assert f"--exclude-table-data=public.{table}" in command
+
+
+def test_export_never_invokes_qualification_or_restore(
+    pair: tuple[Namespace, Mock],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    args, builder = pair
+    for name in ("build", "check_offline", "complete_validation", "validate_candidate"):
+        monkeypatch.setattr(export, name, Mock(side_effect=AssertionError(name)))
+    export.export_approved(args)
+    assert [call[0] for call in builder.method_calls] == [
+        "run",
+        "run",
+        "frozen_pair",
+        "check_public_source",
+        "inspect",
+        "dump_pair",
+    ]
+
+
+def test_pending_inventory_cannot_authorize_export(
+    pair: tuple[Namespace, Mock],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args, builder = pair
+    export.inventory_approval(args)
+    record = capsys.readouterr().out
+    assert json.loads(record)["status"] == "pending"
+    args.approval.write_bytes(record.encode())
+    args.approval_sha256 = hashlib.sha256(record.encode()).hexdigest()
+    with pytest.raises(ValueError, match="approved"):
+        export.export_approved(args)
+    builder.dump_pair.assert_not_called()
+
+
+def test_mixed_pair_and_changed_approval_fail(pair: tuple[Namespace, Mock]) -> None:
+    args, _ = pair
+    export.export_approved(args)
+    manifest = verify_payloads(args.output, export.compatibility())
+    manifest.validation["approval"]["data_revision"] = "f" * 64
+    with pytest.raises(ValueError, match="approval mismatch"):
+        require_validated(manifest)
+    (args.output / "postgres.dump").write_bytes(b"other revision")
+    with pytest.raises(ValueError, match="Payload"):
+        verify_payloads(args.output, export.compatibility())
