@@ -531,43 +531,153 @@ class Builder:
     def offline_checks(self, env: dict[str, str], log: str) -> None:
         self.command([str(Path(__file__)), "check-offline"], env, log)
 
+    @contextmanager
+    def frozen_pair(self, mongo: str, postgres: str) -> Iterator[None]:
+        """Hold writes on dedicated approval databases only for the export."""
+        tables = ", ".join(
+            f"public.{name}"
+            for name in (*SQL_TABLE_ORDER, *EMPTY_TABLES, "alembic_version")
+        )
+        # psql rolls back on EOF. Never change database defaults or write rows.
+        with subprocess.Popen(
+            [
+                "docker",
+                "exec",
+                "-i",
+                postgres,
+                "psql",
+                "-XqAt",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                "smaug",
+                "-d",
+                "smaug",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self.log,
+            text=True,
+        ) as session:
+            assert session.stdin is not None and session.stdout is not None
+            try:
+                session.stdin.write(
+                    f"BEGIN; LOCK TABLE {tables} IN SHARE MODE NOWAIT;\n"
+                    "SELECT 'locked';\n"
+                )
+                session.stdin.flush()
+                if session.stdout.readline().strip() != "locked":
+                    raise ValueError("Could not freeze PostgreSQL writers")
+                locked = self.mongo(
+                    mongo, "return db.adminCommand({fsync:1,lock:true});"
+                )
+                if locked.get("ok") != 1:
+                    raise ValueError("Could not freeze MongoDB writers")
+                try:
+                    if locked.get("lockCount") != 1:
+                        raise ValueError("MongoDB was already locked")
+                    yield
+                    if session.poll() is not None:
+                        raise RuntimeError("Lost PostgreSQL lock")
+                finally:
+                    result = self.mongo(
+                        mongo, "return db.adminCommand({fsyncUnlock:1});"
+                    )
+                    if result.get("ok") != 1 or result.get("lockCount") != 0:
+                        raise RuntimeError("Check MongoDB lock state")
+            finally:
+                session.stdin.close()
+                session.wait()
+            if session.returncode:
+                raise RuntimeError("PostgreSQL lock session failed")
+
+    def check_public_source(self, mongo: str, postgres: str, schema: str) -> None:
+        """Reject private namespaces and unsanitized metadata without editing them."""
+        if set(self.mongo(mongo, "return db.getCollectionNames();")) != set(
+            MONGO_COLLECTIONS
+        ):
+            raise ValueError("Expected only public MongoDB collections")
+        if self.mongo(
+            mongo,
+            r"""
+            function privateField(value) {
+                if (typeof value === 'string')
+                    return /^(\/|[A-Za-z]:[\\/]|file:|\\\\)/.test(value);
+                if (!value || typeof value !== 'object') return false;
+                return Object.entries(value).some(([key,item]) =>
+                    /path|directory|cache_dir|hostname|username/i.test(key) ||
+                    privateField(item));
+            }
+            if (db.ingestion_validations.findOne({approval_note:{$ne:null}}))
+                return true;
+            for (const doc of db.ingestion_validations.find())
+                if (privateField([doc.evidence,doc.observations,doc.findings]))
+                    return true;
+            for (const doc of db.raw_ingestions.find({}, {request:1}))
+                if (privateField(doc.request)) return true;
+            return false;
+        """,
+        ):
+            raise ValueError("Private ingestion metadata in approval database")
+        tables = self.sql(
+            postgres, "SELECT tablename FROM pg_tables WHERE schemaname='public'"
+        )
+        if set(tables.splitlines()) != {
+            *SQL_TABLE_ORDER,
+            *EMPTY_TABLES,
+            "alembic_version",
+        }:
+            raise ValueError("Unexpected public schema tables")
+        if (
+            self.sql(postgres, "SELECT version_num FROM public.alembic_version")
+            != schema
+        ):
+            raise ValueError("Unexpected Alembic revision")
+
     def export(self, mongo: str, postgres: str, output: Path) -> None:
         # The isolated build has no app services. Make both DBs reject writes
         # as well, spanning the entire pair of logical exports.
         self.sql(postgres, "ALTER DATABASE smaug SET default_transaction_read_only=on")
         self.mongo(mongo, "return db.adminCommand({fsync:1,lock:true});")
         try:
-            with subprocess.Popen(
-                ["docker", "exec", mongo, "mongodump", "--db=smaug", "--archive"],
-                stdout=subprocess.PIPE,
-                stderr=self.log,
-            ) as dump:
-                assert dump.stdout is not None
-                try:
-                    compress_archive(dump.stdout, output / PAYLOAD_NAMES[0])
-                finally:
-                    dump.stdout.close()
-                if dump.wait() != 0:
-                    raise RuntimeError("Mongo logical export failed")
-            self.stream(
-                [
-                    "docker",
-                    "exec",
-                    postgres,
-                    "pg_dump",
-                    "-U",
-                    "smaug",
-                    "-d",
-                    "smaug",
-                    "--format=custom",
-                    "--compress=9",
-                    "--no-owner",
-                    "--no-acl",
-                ],
-                output / PAYLOAD_NAMES[1],
-            )
+            self.dump_pair(mongo, postgres, output)
         finally:
             self.mongo(mongo, "return db.adminCommand({fsyncUnlock:1});")
+
+    def dump_pair(self, mongo: str, postgres: str, output: Path) -> None:
+        """Stream both logical dumps while the caller holds a stable revision."""
+        with subprocess.Popen(
+            ["docker", "exec", mongo, "mongodump", "--db=smaug", "--archive"],
+            stdout=subprocess.PIPE,
+            stderr=self.log,
+        ) as dump:
+            assert dump.stdout is not None
+            try:
+                compress_archive(dump.stdout, output / PAYLOAD_NAMES[0])
+            finally:
+                dump.stdout.close()
+            if dump.wait() != 0:
+                raise RuntimeError("Mongo logical export failed")
+        self.stream(
+            [
+                "docker",
+                "exec",
+                postgres,
+                "pg_dump",
+                "-U",
+                "smaug",
+                "-d",
+                "smaug",
+                "--format=custom",
+                "--compress=9",
+                "--no-owner",
+                "--no-acl",
+                "--schema=public",
+                "--no-comments",
+                *[f"--exclude-table-data=public.{table}" for table in EMPTY_TABLES],
+            ],
+            output / PAYLOAD_NAMES[1],
+        )
 
     def restore(self, mongo: str, postgres: str, directory: Path) -> dict[str, Any]:
         verify_payloads(directory, compatibility())
