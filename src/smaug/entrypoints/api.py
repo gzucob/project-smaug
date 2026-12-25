@@ -23,7 +23,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from pymongo import AsyncMongoClient
 
 from smaug.analysis.application.price_history import ReadPriceHistoryUseCase
@@ -58,9 +58,7 @@ from smaug.analysis.domain.indicators import (
     is_retired_sector_input,
     public_indicator_names,
 )
-from smaug.analysis.domain.outcomes import AnalysisStatus, NoAnalysisReason
 from smaug.analysis.domain.price_history import PriceHistory
-from smaug.analysis.domain.price_refresh import RefreshIssueReason
 from smaug.analysis.domain.ticker_sections import DividendHistory, ShareholdingSection
 from smaug.analysis.infrastructure.formulas import formula_references
 from smaug.analysis.infrastructure.sql_price_history import SqlPriceHistoryRepository
@@ -71,6 +69,7 @@ from smaug.analysis.infrastructure.sql_ticker_sections import (
     dividend_histories,
     shareholder_positions,
 )
+from smaug.entrypoints.refresh_status import PriceRefreshResponse, to_response
 from smaug.portfolio.application.manage_portfolio import ManagePortfolioUseCase
 from smaug.portfolio.domain.entities import PortfolioTicker
 from smaug.portfolio.domain.share_classes import (
@@ -1239,49 +1238,8 @@ async def remove_from_portfolio(ticker: str) -> None:
     await _portfolio.remove(ticker)
 
 
-class PriceRefreshIssueResponse(BaseModel):
-    ticker: str
-    reason: RefreshIssueReason
-    analysis_status: AnalysisStatus | None = Field(
-        default=None, exclude_if=lambda v: v is None
-    )
-    no_analysis_reason: NoAnalysisReason | None = Field(
-        default=None, exclude_if=lambda v: v is None
-    )
-    detail: str | None = Field(default=None, exclude_if=lambda v: v is None)
-
-
-class PriceRefreshResponse(BaseModel):
-    enabled: bool
-    state: Literal["idle", "running", "completed", "failed"]
-    started_at: datetime | None
-    checked_at: datetime | None
-    completed_at: datetime | None
-    updated_count: int | None
-    unchanged_count: int | None
-    issues: list[PriceRefreshIssueResponse]
-
-
 @app.get("/prices/refresh-status", response_model=PriceRefreshResponse)
 async def price_refresh_status() -> PriceRefreshResponse:
     """Read CLI status without starting any calculation or download."""
     status = await SqlPriceRefreshRepository(_session_factory).read()
-    return PriceRefreshResponse(
-        enabled=_settings.auto_price_refresh,
-        state=status.state,
-        started_at=status.started_at,
-        checked_at=status.checked_at,
-        completed_at=status.completed_at,
-        updated_count=status.updated_count,
-        unchanged_count=status.unchanged_count,
-        issues=[
-            PriceRefreshIssueResponse(
-                ticker=item.ticker,
-                reason=item.reason,
-                analysis_status=item.analysis_status,
-                no_analysis_reason=item.no_analysis_reason,
-                detail=item.detail,
-            )
-            for item in status.issues
-        ],
-    )
+    return to_response(status, _settings.auto_price_refresh)

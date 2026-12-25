@@ -509,7 +509,14 @@ async def test_postgres_lock_distinguishes_active_and_interrupted_refresh() -> N
             await connection.run_sync(PriceRefreshRow.__table__.create)
 
         assert await status.read() == PriceRefreshStatus()
-        active = PriceRefreshStatus(state="running", started_at=datetime.now(UTC))
+        active = PriceRefreshStatus(
+            state="running",
+            started_at=datetime.now(UTC),
+            stage="downloading_mongo",
+            progress_current=12,
+            progress_total=3000000000,
+            progress_unit="bytes",
+        )
         async with price_refresh_lock(engine, wait=True) as owns_lock:
             assert owns_lock
             await status.save(active)
@@ -517,7 +524,9 @@ async def test_postgres_lock_distinguishes_active_and_interrupted_refresh() -> N
             async with price_refresh_lock(engine) as competing_lock:
                 assert not competing_lock
 
-        assert await status.read() == replace(active, state="failed")
+        assert await status.read() == replace(
+            active, state="failed", error_code="interrupted"
+        )
         async with price_refresh_lock(engine) as recovered_lock:
             assert recovered_lock
     finally:
@@ -765,6 +774,8 @@ async def test_status_api_reads_completion_without_starting_a_refresh(
             state="failed",
             checked_at=completed,
             updated_count=338,
+            stage="syncing_sources",
+            retry_at=completed + timedelta(seconds=30),
             issues=(
                 PriceRefreshIssue("AESO3", "history_unavailable"),
                 PriceRefreshIssue(
@@ -786,6 +797,10 @@ async def test_status_api_reads_completion_without_starting_a_refresh(
     assert response.json()["state"] == "failed"
     assert response.json()["checked_at"] == completed.isoformat().replace("+00:00", "Z")
     assert response.json()["updated_count"] == 338
+    assert response.json()["stage"] == "syncing_sources"
+    assert response.json()["retry_at"] == (
+        completed + timedelta(seconds=30)
+    ).isoformat().replace("+00:00", "Z")
     assert response.json()["issues"] == [
         {"ticker": "AESO3", "reason": "history_unavailable"},
         {
@@ -984,3 +999,114 @@ def test_explicit_rebuild_can_mark_without_seed(tmp_path: Path) -> None:
 
     mark_initial_sync(tmp_path, allow_missing_seed=True)
     assert initial_sync_pending(tmp_path)
+
+
+async def test_progress_persists_failure_and_resumes_without_losing_previous_data() -> (
+    None
+):
+    from smaug.analysis.application.refresh_progress import RefreshProgress
+
+    status = MemoryStatus(PriceRefreshStatus(last_successful_revision="seed"))
+    progress = RefreshProgress(status)
+
+    async def run() -> int:
+        assert status.status.retry_at is None
+        await progress.report("downloading_mongo", 0, 50, "bytes")
+        await progress.report("downloading_mongo", 10, 50, "bytes")
+        assert status.status.progress_current == 0
+        await progress.report("downloading_mongo", 50, 50, "bytes")
+        assert status.status.progress_current == 50
+        await progress.report("restoring_mongo")
+        assert status.status.progress_total is None
+        return 1
+
+    checker = CheckPricesUseCase(
+        status, run, timedelta(hours=6), retry_delay=lambda: timedelta(seconds=30)
+    )
+    assert await checker.execute() == 1
+    assert status.status.stage == "restoring_mongo"
+    assert status.status.last_successful_revision == "seed"
+    assert status.status.checked_at
+    assert status.status.retry_at == status.status.checked_at + timedelta(seconds=30)
+    checker = CheckPricesUseCase(
+        status,
+        AsyncMock(return_value=0),
+        timedelta(hours=6),
+        revision=AsyncMock(return_value="new"),
+    )
+    assert await checker.execute(force=True) == 0
+    assert status.status.retry_at is None
+    assert status.status.stage == "completed"
+    assert status.status.last_successful_revision == "new"
+
+
+def test_cli_refresh_status_reopens_without_running_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from typer.testing import CliRunner
+
+    from smaug.entrypoints import cli
+
+    saved = PriceRefreshStatus(
+        state="running",
+        stage="calculating_indicators",
+        progress_current=1,
+        progress_total=2,
+        progress_unit="tickers",
+    )
+    repository = MemoryStatus(saved)
+    monkeypatch.setattr(cli, "SqlPriceRefreshRepository", lambda _: repository)
+    runner = CliRunner()
+    result = runner.invoke(cli.app, ["refresh-status"])
+    assert result.exit_code == 0
+    assert "1 de 2 ativos (50,0%)" in result.stdout
+    result = runner.invoke(cli.app, ["refresh-status", "--json"])
+    assert json.loads(result.stdout)["stage"] == saved.stage
+    assert repository.status == saved
+    repository.status = replace(
+        saved,
+        state="failed",
+        retry_at=datetime.now(UTC),
+        stage="downloading_mongo",
+        progress_current=None,
+        progress_total=None,
+    )
+    result = runner.invoke(cli.app, ["refresh-status"])
+    assert "Verifique a conexão" in result.stdout
+    assert "%" not in result.stdout
+
+
+async def test_scheduled_initial_retry_runs_before_periodic_interval(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from contextlib import nullcontext
+
+    from smaug.entrypoints import cli
+    from smaug.shared.price_worker import INITIAL_SYNC_FILE
+
+    (tmp_path / INITIAL_SYNC_FILE).touch()
+    settings = Settings(
+        runtime_context="installation", source_artifact_dir=str(tmp_path)
+    )
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setenv("SMAUG_INITIAL_RETRY_SECONDS", "30")
+    monkeypatch.setattr(cli, "price_refresh_lock", lambda *a, **kw: nullcontext(True))
+    monkeypatch.setattr(
+        cli.SqlAlchemyAnalysisRepository, "has_analysis", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(
+        cli.UiRevisionReader, "latest", AsyncMock(return_value="revision")
+    )
+    repository = MemoryStatus()
+    monkeypatch.setattr(cli, "SqlPriceRefreshRepository", lambda _: repository)
+    run = AsyncMock(side_effect=[1, 0])
+    monkeypatch.setattr(cli, "_refresh_with_source_lock", run)
+    assert await cli._run_price_check(fundamentals=True) == 1
+    first = repository.status
+    assert first.checked_at
+    assert first.retry_at == first.checked_at + timedelta(seconds=30)
+    assert await cli._run_price_check(fundamentals=True) == 0
+    assert run.await_count == 2
+    assert repository.status.retry_at is None

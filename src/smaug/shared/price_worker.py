@@ -50,6 +50,10 @@ def initial_sync_pending(workspace: Path) -> bool:
     return True
 
 
+def retry_delay(interval: int, failures: int) -> int:
+    return min(interval, (30, 60, 120, 240, 300)[min(failures, 4)])
+
+
 async def supervise_price_worker(interval_seconds: int) -> None:
     """Run the background CLI periodically and reap it on shutdown."""
     # Give the local application a head start on the first health and page reads.
@@ -60,7 +64,16 @@ async def supervise_price_worker(interval_seconds: int) -> None:
         result = 1
         try:
             process = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "smaug.entrypoints.cli", "sync-updates"
+                sys.executable,
+                "-m",
+                "smaug.entrypoints.cli",
+                "sync-updates",
+                env={
+                    **os.environ,
+                    "SMAUG_INITIAL_RETRY_SECONDS": str(
+                        retry_delay(interval_seconds, failures)
+                    ),
+                },
             )
             result = await process.wait()
             if result:
@@ -83,7 +96,7 @@ async def supervise_price_worker(interval_seconds: int) -> None:
         )
         failures = failures + 1 if result and pending else 0
         delay = (
-            min(interval_seconds, (30, 60, 120, 240, 300)[min(failures - 1, 4)])
+            retry_delay(interval_seconds, failures - 1)
             if failures
             else interval_seconds
         )
