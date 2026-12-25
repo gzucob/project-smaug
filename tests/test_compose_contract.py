@@ -134,3 +134,23 @@ def test_rejects_wrong_seed_after_rehash(package: tuple[Path, Path]) -> None:
     rebind_file(package[0], path.name)
     with pytest.raises(ValueError, match="seed mismatch"):
         verify(package)
+
+
+def test_approved_pair_survives_image_and_frontend_changes(
+    package: tuple[Path, Path],
+) -> None:
+    root, image = package
+    original = verify(package)
+    snapshot = (root / "snapshot-manifest.json").read_bytes()
+    path = root / "release-manifest.json"
+    release = json.loads(path.read_bytes())
+    image.write_text("c" * 64)
+    release["snapshot"]["code_sha256"] = image.read_text()
+    release["images"]["frontend"] = "frontend@sha256:" + "f" * 64
+    path.write_text(json.dumps(release))
+    rebind_file(root, "compose.yaml")
+    updated = verify(package)
+    assert updated.snapshot_digest == original.snapshot_digest
+    assert updated.data_revision == original.data_revision
+    assert updated.manifest_digest != original.manifest_digest
+    assert (root / "snapshot-manifest.json").read_bytes() == snapshot
