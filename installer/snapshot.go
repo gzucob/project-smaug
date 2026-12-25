@@ -54,20 +54,20 @@ type snapshotCompatibility struct {
 }
 
 type snapshotApproval struct {
-	Status string `json:"status"`
-	Revision string `json:"data_revision"`
-	Compatibility snapshotCompatibility `json:"compatibility"`
-	ApprovedAt string `json:"approved_at"`
-	DatabaseImages map[string]string `json:"database_images"`
+	Status         string                `json:"status"`
+	Revision       string                `json:"data_revision"`
+	Compatibility  snapshotCompatibility `json:"compatibility"`
+	ApprovedAt     string                `json:"approved_at"`
+	DatabaseImages map[string]string     `json:"database_images"`
 }
 
 type snapshotMetadata struct {
-	Format        int    `json:"format_version"`
-	Revision      string `json:"data_revision"`
+	Format        int                   `json:"format_version"`
+	Revision      string                `json:"data_revision"`
 	Compatibility snapshotCompatibility `json:"compatibility"`
-	Validation struct {
-		Approval json.RawMessage `json:"approval,omitempty"`
-		ApprovalSHA256 string `json:"approval_sha256,omitempty"`
+	Validation    struct {
+		Approval       json.RawMessage   `json:"approval,omitempty"`
+		ApprovalSHA256 string            `json:"approval_sha256,omitempty"`
 		Verified       bool              `json:"restore_verified"`
 		Equivalent     bool              `json:"restored_offline_recomputation_equivalent"`
 		Doctor         *int              `json:"doctor_exit_status"`

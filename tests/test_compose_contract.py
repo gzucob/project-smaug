@@ -61,7 +61,7 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
     with zipfile.ZipFile(archive) as zipped:
         zipped.extractall(target)
     digest = tmp_path / "code_digest"
-    digest.write_text("b" * 64)
+    digest.write_text(str(contract["code_sha256"]))
     return target, digest
 
 
@@ -71,6 +71,7 @@ def verify(package: tuple[Path, Path]) -> compose_contract.ValidatedRelease:
 
 def test_validates_package_without_mongo_archive(package: tuple[Path, Path]) -> None:
     release = verify(package)
+    assert package[1].read_text() != "b" * 64
     assert release.version == "2026.11.13-" + "a" * 12
     assert release.mongo_major == 8
     assert release.postgres_major == 17
