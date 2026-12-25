@@ -98,8 +98,8 @@ jobs:
         id: snapshot
         run: |
           uv sync --frozen --no-dev
-          uv run --no-sync python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared"
-          revision=$(jq -er '.data_revision | select(test("^[a-f0-9]{64}$"))' "$RUNNER_TEMP/prepared/manifest.json")
+          revision=$(uv run --no-sync python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared")
+          [[ "$revision" =~ ^[a-f0-9]{64}$ ]]
           echo "data_revision=$revision" >> "$GITHUB_OUTPUT"
           digest=$(sha256sum "$RUNNER_TEMP/prepared/manifest.json" | cut -d ' ' -f1)
           echo "manifest_sha256=$digest" >> "$GITHUB_OUTPUT"
