@@ -2,12 +2,14 @@ package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,14 +47,27 @@ type snapshotPayload struct {
 	SHA256 string `json:"sha256"`
 }
 
+type snapshotCompatibility struct {
+	SnapshotContract
+	Schema string `json:"alembic_revision"`
+	Commit string `json:"code_commit"`
+}
+
+type snapshotApproval struct {
+	Status string `json:"status"`
+	Revision string `json:"data_revision"`
+	Compatibility snapshotCompatibility `json:"compatibility"`
+	ApprovedAt string `json:"approved_at"`
+	DatabaseImages map[string]string `json:"database_images"`
+}
+
 type snapshotMetadata struct {
 	Format        int    `json:"format_version"`
 	Revision      string `json:"data_revision"`
-	Compatibility struct {
-		SnapshotContract
-		Schema string `json:"alembic_revision"`
-	} `json:"compatibility"`
+	Compatibility snapshotCompatibility `json:"compatibility"`
 	Validation struct {
+		Approval json.RawMessage `json:"approval,omitempty"`
+		ApprovalSHA256 string `json:"approval_sha256,omitempty"`
 		Verified       bool              `json:"restore_verified"`
 		Equivalent     bool              `json:"restored_offline_recomputation_equivalent"`
 		Doctor         *int              `json:"doctor_exit_status"`
@@ -174,7 +189,7 @@ func readSnapshotMetadata(data []byte, release Manifest) (snapshotMetadata, erro
 		return meta, err
 	}
 	actual := meta.Compatibility
-	if meta.Format != 1 || meta.Revision != want.DataRevision || actual.CodeSHA256 != want.CodeSHA256 ||
+	if (meta.Format != 1 && meta.Format != 2) || meta.Revision != want.DataRevision || !sha256Pattern.MatchString(actual.CodeSHA256) ||
 		actual.Schema != release.Schema || actual.Calculation != want.Calculation ||
 		actual.SourceParser != want.SourceParser || actual.MongoMajor != want.MongoMajor ||
 		actual.PostgresMajor != want.PostgresMajor {
@@ -185,7 +200,20 @@ func readSnapshotMetadata(data []byte, release Manifest) (snapshotMetadata, erro
 		"postgres@"+status.DatabaseImages["postgres"] != want.PostgresImage {
 		return meta, errors.New("snapshot database images differ from the certified restore")
 	}
-	if !status.Verified || !status.Equivalent || status.Doctor == nil || *status.Doctor != 0 ||
+	if meta.Format == 2 {
+		var approval snapshotApproval
+		var compact bytes.Buffer
+		if json.Unmarshal(status.Approval, &approval) != nil || json.Compact(&compact, status.Approval) != nil {
+			return meta, errors.New("missing snapshot approval")
+		}
+		digest := sha256.Sum256(compact.Bytes())
+		if hex.EncodeToString(digest[:]) != status.ApprovalSHA256 ||
+			approval.Status != "approved" || approval.ApprovedAt == "" ||
+			approval.Revision != meta.Revision || approval.Compatibility != actual ||
+			!maps.Equal(approval.DatabaseImages, status.DatabaseImages) {
+			return meta, errors.New("snapshot approval mismatch")
+		}
+	} else if !status.Verified || !status.Equivalent || status.Doctor == nil || *status.Doctor != 0 ||
 		status.RestoredDoctor == nil || *status.RestoredDoctor != 0 {
 		return meta, errors.New("snapshot has not been validated")
 	}
