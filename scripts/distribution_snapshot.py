@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -34,13 +35,16 @@ from smaug.analysis.domain.indicators import CALCULATION_CONTRACT_VERSION
 from smaug.shared.snapshot_contract import (
     NATIVE_OVERHEAD_BYTES,
     PAYLOAD_NAMES,
+    Approval,
     Compatibility,
     Manifest,
     Payload,
+    check_compatibility,
     check_payload,
     compress_archive,
     digest_file,
     extract_archive,
+    read_manifest,
     require_validated,
     verify_manifest,
     verify_native_payload,
@@ -981,9 +985,89 @@ def validate_candidate(directory: Path, work: Path) -> None:
         complete_validation(builder, directory.resolve(), manifest)
 
 
+def export_approved(args: argparse.Namespace) -> None:
+    """Export one approved pair without preparing or restoring any databases."""
+    raw = args.approval.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.approval_sha256:
+        raise ValueError("Approval differs from the trusted digest")
+    approval = Approval.model_validate_json(raw)
+    expected = compatibility()
+    check_compatibility(approval.compatibility, expected)
+    mongo, postgres = args.mongo, args.postgres
+    if mongo == postgres or any(
+        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value)
+        for value in (mongo, postgres)
+    ):
+        raise ValueError("Expected two distinct approval container names")
+    output = args.output.absolute()
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+        work = Path(scratch)
+        stage = work / "pair"
+        stage.mkdir()
+        builder = Builder(work)
+        with builder.log:
+            images = {
+                name: builder.run(
+                    ["docker", "inspect", "--format", "{{.Image}}", container]
+                )
+                for name, container in (("mongo", mongo), ("postgres", postgres))
+            }
+            if images != approval.database_images:
+                raise ValueError("Unapproved database images")
+            with builder.frozen_pair(mongo, postgres):
+                builder.check_public_source(mongo, postgres, expected.alembic_revision)
+                inventory = builder.inspect(mongo, postgres)
+                if inventory["data_revision"] != approval.data_revision:
+                    raise ValueError("Live pair differs from the approved revision")
+                builder.dump_pair(mongo, postgres, stage)
+        payloads = [
+            Payload(
+                name=name,
+                size_bytes=(stage / name).stat().st_size,
+                sha256=digest_file(stage / name),
+            )
+            for name in PAYLOAD_NAMES
+        ]
+        manifest = Manifest(
+            format_version=2,
+            created_at=datetime.now(UTC).isoformat(),
+            compatibility=approval.compatibility,
+            data_revision=approval.data_revision,
+            source_archives=inventory["source_archives"],
+            source_dates=inventory["source_dates"],
+            coverage=inventory["coverage"],
+            mongo_hashes=inventory["mongo_hashes"],
+            sql_hashes=inventory["sql_hashes"],
+            validation={
+                "database_images": images,
+                "approval": approval.model_dump(),
+                "approval_sha256": hashlib.sha256(
+                    approval.model_dump_json().encode()
+                ).hexdigest(),
+            },
+            payloads=payloads,
+            native_size_budget_bytes=payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES,
+        )
+        (stage / "manifest.json").write_bytes(
+            manifest.model_dump_json(indent=2).encode()
+        )
+        require_validated(read_manifest(stage, expected))
+        stage.rename(output)
+    print(output / "manifest.json")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    export = commands.add_parser("export", help="Export a dedicated approved pair")
+    export.add_argument("--mongo", required=True)
+    export.add_argument("--postgres", required=True)
+    export.add_argument("--approval", type=Path, required=True)
+    export.add_argument("--approval-sha256", required=True)
+    export.add_argument("--output", type=Path, required=True)
     create = commands.add_parser("build")
     source = create.add_mutually_exclusive_group(required=True)
     source.add_argument("--source-container")
@@ -1007,7 +1091,9 @@ def main() -> None:
     commands.add_parser("check-offline")
     commands.add_parser("prepare-histories")
     args = parser.parse_args()
-    if args.command == "build":
+    if args.command == "export":
+        export_approved(args)
+    elif args.command == "build":
         build(args)
     elif args.command == "validate":
         validate_candidate(args.directory, args.work)
