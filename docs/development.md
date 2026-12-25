@@ -227,8 +227,8 @@ No Windows, verifica ainda abertura, arquivos da interface, sessão única e
 encerramento do gerenciador nas duas versões, com um navegador de teste.
 Os `.dmg` ficam disponíveis nos artefatos do CI para inspeção.
 
-Para preparar um release, gere e certifique o snapshot com
-`scripts/distribution_snapshot.py`. Compacte `manifest.json`,
+Para preparar um release, [exporte ou reutilize a base homologada](snapshot-export.md).
+Compacte `manifest.json`,
 `mongo.archive.xz` e `postgres.dump` na raiz de um ZIP e disponibilize o arquivo
 por HTTPS. Execute **Stage a certified installer snapshot** em `develop` ou
 `main` com a URL e o SHA-256 do ZIP. Defina a variável do repositório
