@@ -40,25 +40,41 @@ macOS:    ./install-macos.command full (or backend)
 Linux:    ./install-linux.sh full      (or backend)
 ```
 
-The default edition is `full`. Backend starts MongoDB, PostgreSQL and the API without
-pulling the frontend image. Full additionally starts the web interface at
-http://localhost:3000. The API is at http://localhost:8000. Docker downloads missing
-images. First synchronization also downloads the separate Mongo archive. Keep the
-extracted files until installation completes.
+The first installation defaults to `full`. Backend starts MongoDB, PostgreSQL and
+the API without pulling the frontend image. Once the API returns a populated
+analysis summary, Full opens http://localhost:3000 and Backend prints the API
+address at http://localhost:8000. For occupied ports, free the port or set
+`API_PORT` and `WEB_PORT` in the launching shell before retrying. Reuse those
+settings on subsequent launches.
 
-For a candidate update, extract the new package and run its matching `update-*`
-script with the desired edition. It reuses the `smaug-compose` project and requires
-an existing database on the exact schema in the candidate. It does not migrate
-across schemas. The installer stops if it finds existing project volumes.
-An interruption leaves the volumes available for investigation. Do not remove
-volumes containing personal data. Recovery, installed-version migration, and
-rollback are subsequent phases of #386.
+The temporary preparation task verifies the package and the database targets.
+It commits the PostgreSQL restore, schema and coverage checks, initial checkpoints
+and installation receipt in one transaction. It registers the paired MongoDB
+snapshot before starting the API. Once the images are cached, the bundled SQL
+data is usable offline. The background worker downloads the MongoDB archive,
+checks its size and digest, restores it and synchronizes B3 and CVM data.
+It retries failed initial synchronization with increasing delays up to five
+minutes. A complete verified archive can be reused. A partial download restarts
+from the beginning.
 
-The setup verifies the supplied files, restores PostgreSQL in a transaction, checks
-the certified schema and row counts, records the paired Mongo seed, and starts the
-selected services. As with the existing prepared installer, use Docker Desktop for
-routine start and stop. This experimental candidate is not yet a replacement for
-the public installer.
+### Resume an interrupted installation
+
+Start Docker and rerun the same `install-*` script from the original package.
+The installation volume remembers the edition, so the argument can be omitted.
+If another preparation is running, wait for it to finish. The installer checks
+the saved identity against both databases. An interrupted SQL transaction rolls
+back. A committed import is recognized even if the launcher stopped before
+recording completion. Existing favorites and published results are preserved.
+
+Keep the ZIP and the project's volumes. If ownership, edition or release checks
+fail, check that the original package and volumes are available. Do not remove
+volumes to bypass these checks. Earlier experimental packages without an
+installation identity cannot be adopted automatically.
+
+Use Docker Desktop for routine start and stop. The `update-*` scripts currently
+validate and restart a prepared installation of the same release and edition.
+Upgrades between releases and migration from native installations belong to
+#390. The public installer remains available.
 
 ## Windows baseline for #387
 
