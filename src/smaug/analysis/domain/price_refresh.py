@@ -40,6 +40,16 @@ class PriceRefreshStatus:
     unchanged_count: int | None = None
     issues: tuple[PriceRefreshIssue, ...] = ()
 
+    stage: str | None = None
+    progress_current: int | None = None
+    progress_total: int | None = None
+    progress_unit: str | None = None
+    stage_started_at: datetime | None = None
+    progress_updated_at: datetime | None = None
+    retry_at: datetime | None = None
+    error_code: str | None = None
+    last_successful_revision: str | None = None
+
     @property
     def retry_tickers(self) -> frozenset[str]:
         return frozenset(
