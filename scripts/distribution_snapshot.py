@@ -48,10 +48,10 @@ from smaug.shared.snapshot_contract import (
     verify_payloads,
 )
 
-try:
-    from scripts.code_digest import code_digest
-except ModuleNotFoundError:
-    from code_digest import code_digest
+if not __package__ and __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.code_digest import code_digest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 # Required by the Mongo-only readers, including durable acceptance decisions.
@@ -421,14 +421,13 @@ class Builder:
             if (!hashes.ok) throw Error('dbHash failed');
             const archives=db.source_input_archives.find({}, {_id:0}).sort(
                 {dataset:1,year:1,artifact_id:1}).toArray();
-            if (approved) return {coverage:counts,mongo_hashes:hashes.collections,
-                                  source_archives:archives};
             let expected=0;
             for (const a of archives) {
                 if (a.parser_version !== 'source-inputs-v1' ||
                     a.validation !== 'zip-crc-and-lossless-row-layout-v1' ||
                     !/^https:\/\/(dados.cvm.gov.br|bvmf.bmfbovespa.com.br)\//.test(
                         a.source_url)) throw Error('Unadmitted source archive');
+                if (approved) continue;
                 for (const [member,count] of Object.entries(a.member_counts)) {
                     const q={artifact_id:a.artifact_id,parser_version:a.parser_version,
                              member:member};
@@ -443,7 +442,7 @@ class Builder:
                     expected+=count;
                 }
             }
-            if (expected !== counts.source_input_rows)
+            if (!approved && expected !== counts.source_input_rows)
                 throw Error('Orphan source rows');
             return {coverage:counts,mongo_hashes:hashes.collections,
                     source_archives:archives, mongo_bytes:db.stats().storageSize+
@@ -568,7 +567,8 @@ class Builder:
             stderr=self.log,
             text=True,
         ) as session:
-            assert session.stdin is not None and session.stdout is not None
+            assert session.stdin is not None
+            assert session.stdout is not None
             try:
                 session.stdin.write(
                     f"BEGIN; LOCK TABLE {tables} IN SHARE MODE NOWAIT;\n"
@@ -577,8 +577,11 @@ class Builder:
                 session.stdin.flush()
                 if session.stdout.readline().strip() != "locked":
                     raise ValueError("Could not freeze PostgreSQL writers")
+                # mongosh serializes BSON Long as an object with high/low words.
                 locked = self.mongo(
-                    mongo, "return db.adminCommand({fsync:1,lock:true});"
+                    mongo,
+                    "const r=db.adminCommand({fsync:1,lock:true});"
+                    "return {ok:r.ok,lockCount:Number(r.lockCount)};",
                 )
                 if locked.get("ok") != 1:
                     raise ValueError("Could not freeze MongoDB writers")
@@ -590,7 +593,9 @@ class Builder:
                         raise RuntimeError("Lost PostgreSQL lock")
                 finally:
                     result = self.mongo(
-                        mongo, "return db.adminCommand({fsyncUnlock:1});"
+                        mongo,
+                        "const r=db.adminCommand({fsyncUnlock:1});"
+                        "return {ok:r.ok,lockCount:Number(r.lockCount)};",
                     )
                     if result.get("ok") != 1 or result.get("lockCount") != 0:
                         raise RuntimeError("Check MongoDB lock state")
@@ -619,6 +624,8 @@ class Builder:
             }
             if (db.ingestion_validations.findOne({approval_note:{$ne:null}}))
                 return true;
+            for (const doc of db.source_input_archives.find({}, {_id:0}))
+                if (privateField(doc)) return true;
             for (const doc of db.ingestion_validations.find())
                 if (privateField([doc.evidence,doc.observations,doc.findings]))
                     return true;
@@ -791,7 +798,7 @@ class Builder:
 def check_offline(*, histories: bool = False) -> None:
     # Reuse the phase-4 boundary guard. No financial files or external network
     # are available to doctor, identity selection or the read repositories.
-    from profile_analysis import deny_sources
+    from scripts.profile_analysis import deny_sources
 
     from smaug.entrypoints import cli
 

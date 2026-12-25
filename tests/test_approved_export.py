@@ -13,10 +13,11 @@ import pytest
 from scripts import distribution_snapshot as export
 
 from smaug.shared.snapshot_contract import (
+    PAYLOAD_NAMES,
     Approval,
     Compatibility,
-    verify_payloads,
     require_validated,
+    verify_payloads,
 )
 
 
@@ -66,7 +67,7 @@ def pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Namespace, Mo
 
     def dump(mongo: str, postgres: str, stage: Path) -> None:
         assert (mongo, postgres) == (args.mongo, args.postgres)
-        for name in export.PAYLOAD_NAMES:
+        for name in PAYLOAD_NAMES:
             (stage / name).write_bytes(name.encode())
 
     builder.dump_pair.side_effect = dump
