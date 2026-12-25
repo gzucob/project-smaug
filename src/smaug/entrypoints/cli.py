@@ -109,6 +109,10 @@ from smaug.analysis.infrastructure.succession import (
     CodeSuccession,
     SuccessionPriceProvider,
 )
+from smaug.entrypoints.prepare_installation import (
+    installation_status,
+    prepare_installation,
+)
 from smaug.ingestion.application.disclosures import (
     SyncFinancialDisclosures,
     sync_identity_archives,
@@ -404,6 +408,31 @@ def _retained_sources[**P](
 
 
 app = typer.Typer(help="smaug — CVM/B3 ingestion and indicator analysis.")
+app.command("installation-status")(installation_status)
+app.command("prepare-installation")(prepare_installation)
+
+
+@app.command("check-installation")
+def check_installation() -> None:
+    """Confirm the Compose API can serve persisted analyses before opening Full."""
+    try:
+        with httpx.Client(
+            base_url="http://api:8000", timeout=30, trust_env=False
+        ) as api:
+            status = api.get("/ready").raise_for_status().json()
+            if status.get("data") != "prepared":
+                raise ValueError("no prepared analyses")
+            summaries = api.get("/analysis/summary").raise_for_status().json()
+            if not isinstance(summaries, list) or not any(
+                isinstance(row, dict)
+                and row.get("ticker")
+                and row.get("reference_date")
+                for row in summaries
+            ):
+                raise ValueError("empty analysis summary")
+    except (httpx.HTTPError, ValueError) as exc:
+        typer.echo(f"Could not read prepared analyses: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 @app.command("mirror-inputs")
