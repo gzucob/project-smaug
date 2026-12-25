@@ -12,6 +12,7 @@ import hashlib
 import inspect
 import json
 import logging
+import os
 import sys
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
@@ -28,6 +29,7 @@ from uuid import uuid4
 import httpx
 import typer
 from pymongo.asynchronous.database import AsyncDatabase
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from smaug.analysis.application.analyze import (
@@ -56,6 +58,7 @@ from smaug.analysis.application.refresh_prices import (
     CheckPricesUseCase,
     RefreshPricesUseCase,
 )
+from smaug.analysis.application.refresh_progress import RefreshProgress
 from smaug.analysis.application.ticker_sections import PublishTickerSections
 from smaug.analysis.domain.entities import TickerAnalysis
 from smaug.analysis.domain.financials import IssuerIdentity
@@ -113,6 +116,7 @@ from smaug.entrypoints.prepare_installation import (
     installation_status,
     prepare_installation,
 )
+from smaug.entrypoints.refresh_status import describe, to_response
 from smaug.ingestion.application.disclosures import (
     SyncFinancialDisclosures,
     sync_identity_archives,
@@ -316,6 +320,7 @@ from smaug.shared.price_worker import (
 )
 from smaug.shared.source_inputs import MongoSourceInputs, SourceCollection
 from smaug.shared.sql_db import create_engine, create_session_factory
+from smaug.shared.ui_revision import UiRevisionReader
 
 _source_session: ContextVar[InstallationSourceSession | None] = ContextVar(
     "source_session", default=None
@@ -2489,6 +2494,38 @@ def sync_prices(
 
 
 @app.command()
+def refresh_status(
+    watch: bool = typer.Option(False, "--watch", help="Follow changes until Ctrl+C."),
+    as_json: bool = typer.Option(False, "--json", help="Print the API representation."),
+) -> None:
+    """Read saved progress without scheduling any work."""
+    try:
+        _guarded(_show_refresh_status(watch, as_json))
+    except (OSError, SQLAlchemyError) as exc:
+        typer.echo("Verifique se o PostgreSQL está disponível no Docker.", err=True)
+        raise typer.Exit(code=1) from exc
+
+
+async def _show_refresh_status(watch: bool, as_json: bool) -> None:
+    settings = get_settings()
+    engine = create_engine(settings)
+    try:
+        repository = SqlPriceRefreshRepository(create_session_factory(engine))
+        previous = None
+        while True:
+            status = to_response(await repository.read(), settings.auto_price_refresh)
+            line = status.model_dump_json() if as_json else describe(status)
+            if line != previous:
+                typer.echo(line)
+                previous = line
+            if not watch:
+                return
+            await asyncio.sleep(5)
+    finally:
+        await engine.dispose()
+
+
+@app.command()
 def sync_updates(
     force: bool = typer.Option(
         False, "--force", help="Check now despite the interval."
@@ -2522,6 +2559,21 @@ async def _run_price_check(
             if not await repository.has_analysis():
                 return 0
             refresh_status = SqlPriceRefreshRepository(create_session_factory(engine))
+
+            def pending() -> bool:
+                return (
+                    settings.runtime_context == "installation"
+                    and (
+                        Path(settings.source_artifact_dir) / INITIAL_SYNC_FILE
+                    ).exists()
+                )
+
+            def retry_delay() -> timedelta:
+                seconds = settings.price_refresh_interval_seconds
+                if pending():
+                    seconds = int(os.environ["SMAUG_INITIAL_RETRY_SECONDS"])
+                return timedelta(seconds=seconds)
+
             check = CheckPricesUseCase(
                 refresh_status,
                 partial(
@@ -2532,8 +2584,12 @@ async def _run_price_check(
                     rebuild_mirror=rebuild_mirror,
                 ),
                 timedelta(seconds=settings.price_refresh_interval_seconds),
+                revision=UiRevisionReader(create_session_factory(engine)).latest,
+                retry_delay=retry_delay
+                if "SMAUG_INITIAL_RETRY_SECONDS" in os.environ
+                else None,
             )
-            return await check.execute(force=force)
+            return await check.execute(force=force or (fundamentals and pending()))
     finally:
         await engine.dispose()
 
@@ -2577,6 +2633,7 @@ async def _refresh_mirrored_prices(
         database["raw_ingestions"], database["financial_disclosure_status"]
     )
     checkpoints = SqlRefreshCheckpoint(create_session_factory(engine))
+    progress = RefreshProgress(status)
     rebuilt_issuers: frozenset[str] = frozenset()
 
     async def changes(
@@ -2636,6 +2693,7 @@ async def _refresh_mirrored_prices(
             # The empty checkpoint survives interruption. Do not run a price-only
             # publication over a mirror that has yet to acquire accounting evidence.
             if (workspace / REBUILD_FILE).exists():
+                await progress.report("syncing_sources")
                 result = await _bootstrap_update_mirror(settings)
                 if result:
                     return result
@@ -2646,6 +2704,7 @@ async def _refresh_mirrored_prices(
                         workspace,
                         database,
                         settings.mongo_uri,
+                        progress=progress.report,
                         workspace_lock=_source_workspace_lock.get(),
                     )
                 except Exception as exc:
@@ -2657,6 +2716,7 @@ async def _refresh_mirrored_prices(
                 # inputs. Compare network updates against the restored baseline.
                 previous = await inputs.checkpoint()
                 await checkpoints.save(previous)
+        await progress.report("syncing_sources")
         result = await refresh_incrementally(
             previous,
             require_all_sources=pending,
@@ -2717,6 +2777,7 @@ async def _publish_refresh(
                 or scope.retry_tickers
                 or scope.ingestion_errors
             ):
+                await RefreshProgress(status).report("calculating_indicators")
                 result = await _run_analyze(
                     (),
                     refresh_prices=True,
@@ -2731,6 +2792,7 @@ async def _publish_refresh(
                 current_status = await status.read()
                 current = replace(current, retry_tickers=current_status.retry_tickers)
                 published = bool(current_status.updated_count)
+            await RefreshProgress(status).report("publishing")
             sections = replace(
                 scope.sections,
                 issuers=scope.sections.issuers | scope.issuers,

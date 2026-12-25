@@ -137,6 +137,13 @@ def build_package(
         sql += " THEN RAISE EXCEPTION 'snapshot coverage or schema mismatch'; "
         sql += "END IF; END $$;\n"
         sql += "INSERT INTO ui_data_revision (id, generation) VALUES (1, 1);\n"
+        revision = str(contract["data_revision"])
+        if not re.fullmatch(r"[a-f0-9]{64}", revision):
+            raise ValueError("Invalid snapshot revision")
+        sql += "INSERT INTO price_refresh_status (id, state, stage, "
+        sql += (
+            f"last_successful_revision) VALUES (1, 'idle', 'pending', '{revision}');\n"
+        )
         sql += "INSERT INTO refresh_checkpoint (id, archives, retry_tickers) "
         sql += "VALUES (1, '{}', '[]');\n"
         (stage / "verify.sql").write_text(sql, encoding="utf-8")

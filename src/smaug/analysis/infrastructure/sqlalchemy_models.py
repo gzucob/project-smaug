@@ -262,6 +262,17 @@ class PriceRefreshRow(Base):
     """Singleton status for the automatic price refresh worker."""
 
     __tablename__ = "price_refresh_status"
+    stage: Mapped[str | None] = mapped_column(String(40))
+    progress_current: Mapped[int | None] = mapped_column(BigInteger())
+    progress_total: Mapped[int | None] = mapped_column(BigInteger())
+    progress_unit: Mapped[str | None] = mapped_column(String(16))
+    stage_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    progress_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    last_successful_revision: Mapped[str | None] = mapped_column(String(64))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     state: Mapped[Literal["idle", "running", "completed", "failed"]] = mapped_column(

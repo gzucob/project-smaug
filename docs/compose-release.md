@@ -57,6 +57,26 @@ It retries failed initial synchronization with increasing delays up to five
 minutes. A complete verified archive can be reused. A partial download restarts
 from the beginning.
 
+### Follow an update
+
+In Full, expand the update summary on the home page. The installed revision
+remains available while the first synchronization runs. Subsequent updates
+show the last successful completion time. The download uses certified bytes
+and calculation uses the selected ticker count. Stages without known totals
+show their name only.
+
+In either edition, run the following from the extracted ZIP directory:
+
+```sh
+docker compose --project-name smaug-compose -f compose.yaml run --rm --no-deps cli refresh-status --watch
+```
+
+Omit `--watch` for one reading or add `--json` for the same fields as
+`GET /prices/refresh-status`. Closing the terminal with Ctrl+C or leaving
+the page stops observation only. Reopen either to read the saved state.
+After a failure, check the indicated service and the next scheduled attempt
+when available. An interrupted worker can resume on the next startup.
+
 ### Resume an interrupted installation
 
 Start Docker and rerun the same `install-*` script from the original package.

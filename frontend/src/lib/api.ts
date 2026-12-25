@@ -14,6 +14,7 @@ import type {
   Analysis,
   AnalysisSummary,
   DataRevision,
+  RefreshStatus,
   CashDividendHistory,
   PortfolioTicker,
   PriceHistory,
@@ -63,6 +64,7 @@ export const fetchAnalysisSummaries = cache(() =>
 );
 
 /** Small token for committed data changes, also proxied through our own origin. */
+export const fetchRefreshStatus = cache(() => get<RefreshStatus>("/prices/refresh-status", 2000));
 export const fetchDataRevision = cache(() => get<DataRevision>("/data/revision", 2000));
 
 /** Both perspectives (current rolling period + closed-year history) for one ticker. */

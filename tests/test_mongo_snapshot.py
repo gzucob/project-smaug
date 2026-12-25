@@ -51,8 +51,13 @@ async def test_snapshot_download_checks_release_hash_and_reuses_complete_file(
     with pytest.raises(SourceError, match="checksum"):
         await seed._download(specification, destination)
     assert not list(tmp_path.iterdir())
-    await seed._download(specification, destination)
-    await seed._download(specification, destination)
+    progress = AsyncMock()
+    await seed._download(specification, destination, progress)
+    await seed._download(specification, destination, progress)
+    assert progress.await_count == 2
+    progress.assert_awaited_with(
+        "downloading_mongo", len(PAYLOAD), len(PAYLOAD), "bytes"
+    )
     assert destination.read_bytes() == PAYLOAD
     assert (
         requested

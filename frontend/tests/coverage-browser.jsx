@@ -28,7 +28,7 @@ function Refresh() {
   return <>
     <button type="button" onClick={() => setMounted(!mounted)}>Alternar atualização</button>
     <label>Campo ativo <input /></label>
-    {mounted && <BackgroundRefresh initialRevision={revision} />}
+    {mounted && <BackgroundRefresh initialRevision={revision} showProgress />}
   </>;
 }
 

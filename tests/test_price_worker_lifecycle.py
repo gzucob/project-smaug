@@ -1,6 +1,7 @@
 """The price worker retries failures and reaps its child on shutdown."""
 
 import asyncio
+import os
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
@@ -33,7 +34,16 @@ async def test_worker_retries_failed_process_launch_and_nonzero_exit(
     assert sleep.await_args_list == [call(10), call(30), call(30)]
     assert (
         spawn.await_args_list
-        == [call(sys.executable, "-m", "smaug.entrypoints.cli", "sync-updates")] * 2
+        == [
+            call(
+                sys.executable,
+                "-m",
+                "smaug.entrypoints.cli",
+                "sync-updates",
+                env={**os.environ, "SMAUG_INITIAL_RETRY_SECONDS": "30"},
+            )
+        ]
+        * 2
     )
     assert "Could not run automatic update CLI" in caplog.text
     assert "exited with status 17" in caplog.text

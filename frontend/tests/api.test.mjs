@@ -45,9 +45,9 @@ test("revision probes and favorites use same-origin routes", async (t) => {
     assert.equal(options.cache, "no-store");
     return Response.json({ revision: "abc" });
   });
-  assert.equal(await fetchClientDataRevision(signal), "abc");
+  assert.deepEqual(await fetchClientDataRevision(signal, false), { revision: "abc" });
   fetch.mock.mockImplementation(async () => new Response(null, { status: 503 }));
-  assert.equal(await fetchClientDataRevision(signal), null);
+  await assert.rejects(fetchClientDataRevision(signal, true), /Revision unavailable/);
 
   fetch.mock.mockImplementation(async (url, options) => {
     assert.equal(url, "/api/portfolio/PETR4");

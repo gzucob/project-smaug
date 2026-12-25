@@ -13,13 +13,14 @@ test("revision proxy preserves the token and reports an unavailable backend", as
     assert.equal(options.cache, "no-store");
     return Response.json({ revision: "42" });
   });
-  const ready = await GET();
+  const request = new Request("http://localhost/api/data-revision");
+  const ready = await GET(request);
   assert.equal(ready.status, 200);
   assert.equal(ready.headers.get("cache-control"), "no-store");
   assert.deepEqual(await ready.json(), { revision: "42" });
 
   fetch.mock.mockImplementation(async () => new Response(null, { status: 500 }));
-  const unavailable = await GET();
+  const unavailable = await GET(request);
   assert.equal(unavailable.status, 503);
   assert.deepEqual(await unavailable.json(), { revision: null });
 });
@@ -40,4 +41,19 @@ test("the favorites proxy forwards the operation, JSON errors and empty deletes"
   const removed = await DELETE(request, context);
   assert.equal(removed.status, 204);
   assert.equal(await removed.text(), "");
+});
+
+test("home progress can fail without hiding the revision", async (t) => {
+  const request = new Request("http://localhost/api/data-revision", {
+    headers: { "X-Smaug-Progress": "1" },
+  });
+  let available = true;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === `${API_BASE}/data/revision`) return Response.json({ revision: "42" });
+    assert.equal(url, `${API_BASE}/prices/refresh-status`);
+    return available ? Response.json({ state: "running" }) : new Response(null, { status: 503 });
+  });
+  assert.deepEqual(await (await GET(request)).json(), { revision: "42", progress: { state: "running" } });
+  available = false;
+  assert.deepEqual(await (await GET(request)).json(), { revision: "42", progress: null });
 });

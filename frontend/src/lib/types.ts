@@ -480,3 +480,17 @@ export interface PriceHistory {
   }[];
   gaps: { year: number; reason: string }[];
 }
+
+export interface RefreshStatus {
+  enabled: boolean;
+  state: "idle" | "running" | "completed" | "failed";
+  stage: string | null;
+  progress_current: number | null;
+  progress_total: number | null;
+  progress_unit: "bytes" | "tickers" | null;
+  completed_at: string | null;
+  retry_at: string | null;
+  last_successful_revision: string | null;
+  error_code: string | null;
+  issues: { ticker: string; reason: string }[];
+}
