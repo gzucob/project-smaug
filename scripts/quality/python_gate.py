@@ -65,7 +65,7 @@ def main() -> int:
         status = error.returncode
     finally:
         cleanup = subprocess.run(
-            [*compose, "down", "--volumes", "--remove-orphans"],
+            [*compose, "down"],
             cwd=ROOT,
             check=False,
         )

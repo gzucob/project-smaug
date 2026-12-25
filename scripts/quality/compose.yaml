@@ -1,6 +1,9 @@
 services:
   mongo:
     image: mongo:8
+    tmpfs:
+      - /data/db
+      - /data/configdb
     healthcheck:
       test: [CMD, mongosh, --quiet, --eval, "quit(db.adminCommand('ping').ok ? 0 : 1)"]
       interval: 2s
@@ -8,6 +11,8 @@ services:
       retries: 30
   postgres:
     image: postgres:17
+    tmpfs:
+      - /var/lib/postgresql/data
     environment:
       POSTGRES_USER: smaug
       POSTGRES_PASSWORD: smaug
