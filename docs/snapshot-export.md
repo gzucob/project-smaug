@@ -7,12 +7,18 @@ principais dos bancos e contratos de cálculo e leitura de fontes. O commit e o
 hash do produtor registram a origem. A imagem da aplicação continua vinculada
 ao código do release.
 
-Para uma nova exportação, use contêineres Docker dedicados à homologação,
-com bancos `smaug`, o esquema oficial e somente metadados públicos. Reserve
-espaço para os dumps e uma tabela em JSON por vez. Confira o disco do host
-e do Docker. Suspenda ingestão, atualizações e migrações nesse ambiente.
-Nunca use uma instalação pessoal. Na revisão usada para homologar a base,
-gere o inventário para análise pela equipe responsável.
+Para uma nova exportação, use contêineres Docker com bancos `smaug` e o
+esquema oficial. Uma instalação pessoal pode fornecer os dados públicos
+com autorização do responsável para a homologação e a janela de bloqueio.
+Confira o espaço no host e no Docker para os dumps e uma tabela em JSON por
+vez. Suspenda ingestão, atualizações e migrações durante a operação.
+
+O inventário e a exportação consideram apenas `raw_ingestions`,
+`ingestion_validations`, `source_input_archives` e `source_input_rows` no
+MongoDB. As quatro coleções são obrigatórias. O exportador recusa metadados
+privados detectados nelas e exclui as demais coleções do arquivo sem alterar
+a origem. O comando `inventory` usa `dbHash`, que pode bloquear escritas
+durante a leitura. Execute-o na revisão usada para homologar a base.
 
 ```sh
 uv run --frozen python scripts/distribution_snapshot.py inventory \
@@ -36,10 +42,10 @@ uv run --frozen python scripts/distribution_snapshot.py verify /data/snapshots/n
 ```
 
 A exportação bloqueia temporariamente as escritas nos dois bancos. O bloqueio
-do MongoDB afeta todo o servidor. A operação confere a revisão lógica, exclui
-as linhas das tabelas pessoais e operacionais e recusa coleções desconhecidas
-ou metadados privados. Em caso de encerramento abrupto, confira o estado de
-`fsyncLock` no servidor dedicado antes de retomar as escritas. O destino deve
+do MongoDB afeta todo o servidor. Sob bloqueio, a operação confere a revisão
+lógica, atualiza a lista de exclusões do MongoDB e omite as linhas das tabelas
+pessoais e operacionais do PostgreSQL. Em caso de encerramento abrupto, confira
+o estado de `fsyncLock` no servidor antes de retomar as escritas. O destino deve
 ser novo. Os comandos históricos `build` e `validate` são exclusivos da
 qualificação completa e podem executar restaurações e cálculos financeiros.
 

@@ -116,23 +116,48 @@ def test_rejects_private_mongo_metadata_without_sanitizing_source(
 ) -> None:
     builder = export.Builder(tmp_path)
     with builder.log, pytest.MonkeyPatch.context() as patch:
-        mongo = Mock(side_effect=[export.MONGO_COLLECTIONS, True])
+        names = [(name, "collection") for name in export.MONGO_COLLECTIONS]
+        mongo = Mock(side_effect=[names, True])
         patch.setattr(builder, "mongo", mongo)
         with pytest.raises(ValueError, match="Private ingestion"):
             builder.check_public_source("mongo", "postgres", "0050")
         assert "updateMany" not in mongo.call_args.args[1]
 
 
-def test_postgres_dump_excludes_personal_and_operational_rows(
+@pytest.mark.parametrize("replacement", [[], [("raw_ingestions", "view")]])
+def test_missing_public_collection_stops_dump(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: list[tuple[str, str]]
+) -> None:
+    builder = export.Builder(tmp_path)
+    names = [
+        (n, "collection") for n in export.MONGO_COLLECTIONS if n != "raw_ingestions"
+    ]
+    monkeypatch.setattr(builder, "mongo", Mock(return_value=names + replacement))
+    process = Mock()
+    monkeypatch.setattr(subprocess, "Popen", process)
+    with builder.log, pytest.raises(ValueError, match="Missing public MongoDB"):
+        builder.dump_pair("mongo", "pg", tmp_path)
+    process.assert_not_called()
+
+
+def test_dump_excludes_personal_and_operational_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     builder = export.Builder(tmp_path)
     stream = Mock()
     process = Mock(stdout=BytesIO(b"public"), wait=Mock(return_value=0))
-    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=nullcontext(process)))
+    popen = Mock(return_value=nullcontext(process))
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    names = [(n, "collection") for n in export.MONGO_COLLECTIONS]
+    names.extend([("private", "view"), ("ingestion_runs", "collection")])
+    monkeypatch.setattr(builder, "mongo", Mock(return_value=names))
     monkeypatch.setattr(builder, "stream", stream)
     with builder.log:
         builder.dump_pair("mongo", "pg", tmp_path)
+    assert popen.call_args.args[0][6:] == [
+        "--excludeCollection=ingestion_runs",
+        "--excludeCollection=private",
+    ]
     command = stream.call_args.args[0]
     assert "--schema=public" in command
     for table in export.EMPTY_TABLES:

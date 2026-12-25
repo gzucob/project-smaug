@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import lzma
 import os
 import subprocess
 import sys
@@ -118,6 +119,7 @@ def test_direct_export_with_isolated_databases(tmp_path: Path) -> None:
                 validation:'zip-crc-and-lossless-row-layout-v1'
             });
             db.source_input_rows.insertOne({ordinal:1});
+            db.ingestion_runs.insertOne({marker:'PRIVATE_MONGO'});
         """,
         )
         sql("""
@@ -136,6 +138,15 @@ def test_direct_export_with_isolated_databases(tmp_path: Path) -> None:
         """)
         sources = ["--mongo", mongo, "--postgres", pg]
         approval = json.loads(snapshot("inventory", *sources))
+        docker(
+            "exec",
+            mongo,
+            "mongosh",
+            "--quiet",
+            "smaug",
+            "--eval",
+            "db.future_private.insertOne({marker:'PRIVATE_MONGO'})",
+        )
         approval.update(status="approved", approved_at="2026-12-25T10:00:00Z")
         record = tmp_path / "approved.json"
         record.write_bytes(json.dumps(approval).encode())
@@ -150,6 +161,30 @@ def test_direct_export_with_isolated_databases(tmp_path: Path) -> None:
         ]
         snapshot("export", *options, str(output))
         assert snapshot("verify", str(output)) == approval["data_revision"]
+        archive = lzma.decompress((output / "mongo.archive.xz").read_bytes())
+        public = {
+            "raw_ingestions",
+            "ingestion_validations",
+            "source_input_archives",
+            "source_input_rows",
+        }
+        manifest = json.loads((output / "manifest.json").read_bytes())
+        assert set(manifest["mongo_hashes"]) == public
+        assert all(name.encode() in archive for name in public)
+        for marker in (b"ingestion_runs", b"future_private", b"PRIVATE_MONGO"):
+            assert marker not in archive
+        assert (
+            docker(
+                "exec",
+                mongo,
+                "mongosh",
+                "--quiet",
+                "smaug",
+                "--eval",
+                "print(db.ingestion_runs.countDocuments()+db.future_private.countDocuments())",
+            )
+            == "2"
+        )
         # Read only the archive catalog. No target connection or import.
         with (output / "postgres.dump").open("rb") as dump:
             catalog = subprocess.check_output(

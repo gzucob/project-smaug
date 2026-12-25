@@ -1,6 +1,6 @@
 """Export approved snapshots or explicitly run offline qualification.
 
-Export reads a dedicated, approved pair under temporary write locks.
+Export reads an approved pair under temporary write locks.
 Only the separate qualification commands build or restore databases.
 """
 
@@ -409,10 +409,10 @@ class Builder:
             mongo,
             "const approved="
             + json.dumps(approved)
+            + ";const names="
+            + json.dumps(MONGO_COLLECTIONS)
             + ";"
             + r"""
-            const names=['raw_ingestions','ingestion_validations',
-                         'source_input_archives','source_input_rows'];
             const counts=Object.fromEntries(names.map(n=>[n,db[n].countDocuments()]));
             if (names.some(n=>!counts[n])) throw Error('Empty public collection');
             if (db.raw_ingestions.countDocuments({source:{$nin:['cvm','b3']}}))
@@ -541,7 +541,7 @@ class Builder:
 
     @contextmanager
     def frozen_pair(self, mongo: str, postgres: str) -> Iterator[None]:
-        """Hold writes on dedicated approval databases only for the export."""
+        """Hold writes on the approved databases only for the export."""
         tables = ", ".join(
             f"public.{name}"
             for name in (*SQL_TABLE_ORDER, *EMPTY_TABLES, "alembic_version")
@@ -605,12 +605,21 @@ class Builder:
             if session.returncode:
                 raise RuntimeError("PostgreSQL lock session failed")
 
+    def mongo_exclusions(self, mongo: str) -> list[str]:
+        """Require real public collections and exclude every other namespace."""
+        names = self.mongo(
+            mongo,
+            "return db.getCollectionInfos({}, {nameOnly:true})"
+            ".map(({name,type})=>[name,type]);",
+        )
+        collections = {name for name, kind in names if kind == "collection"}
+        if not collections.issuperset(MONGO_COLLECTIONS):
+            raise ValueError("Missing public MongoDB collection")
+        return sorted({name for name, _ in names}.difference(MONGO_COLLECTIONS))
+
     def check_public_source(self, mongo: str, postgres: str, schema: str) -> None:
-        """Reject private namespaces and unsanitized metadata without editing them."""
-        if set(self.mongo(mongo, "return db.getCollectionNames();")) != set(
-            MONGO_COLLECTIONS
-        ):
-            raise ValueError("Expected only public MongoDB collections")
+        """Check public namespaces and metadata without editing the source."""
+        self.mongo_exclusions(mongo)
         if self.mongo(
             mongo,
             r"""
@@ -665,8 +674,19 @@ class Builder:
 
     def dump_pair(self, mongo: str, postgres: str, output: Path) -> None:
         """Stream both logical dumps while the caller holds a stable revision."""
+        # mongodump accepts repeated exclusions for a single database archive.
+        # Enumerate again under the write lock, never reuse the inventory list.
+        exclusions = self.mongo_exclusions(mongo)
         with subprocess.Popen(
-            ["docker", "exec", mongo, "mongodump", "--db=smaug", "--archive"],
+            [
+                "docker",
+                "exec",
+                mongo,
+                "mongodump",
+                "--db=smaug",
+                "--archive",
+                *(f"--excludeCollection={name}" for name in exclusions),
+            ],
             stdout=subprocess.PIPE,
             stderr=self.log,
         ) as dump:
@@ -1116,7 +1136,7 @@ def main() -> None:
     )
     inventory.add_argument("--mongo", required=True)
     inventory.add_argument("--postgres", required=True)
-    export = commands.add_parser("export", help="Export a dedicated approved pair")
+    export = commands.add_parser("export", help="Export an approved pair")
     export.add_argument("--mongo", required=True)
     export.add_argument("--postgres", required=True)
     export.add_argument("--approval", type=Path, required=True)
