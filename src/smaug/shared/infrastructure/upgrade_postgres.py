@@ -68,7 +68,8 @@ class UpgradePostgres(PostgresInstallation):
         """The initial installation has an empty archive checkpoint."""
         return (
             self._query(
-                "SELECT archives::jsonb <> '{}'::jsonb FROM refresh_checkpoint WHERE id=1"
+                "SELECT archives::jsonb <> '{}'::jsonb "
+                "FROM refresh_checkpoint WHERE id=1"
             )
             == "t"
         )
