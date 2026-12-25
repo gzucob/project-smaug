@@ -1,0 +1,118 @@
+# Experimental Compose release package
+
+The existing downloads remain available during validation. Installation requires
+Docker Engine with Compose v2 or later. Docker Desktop with WSL2 is the Windows
+reference. The installed machine does not need Git, Python, Go, Node, or Buildx.
+
+## Build a candidate
+
+Use a checkout with the same line endings as certification (LF in CI). The
+verifier hashes the runtime files byte for byte. Building requires Buildx for
+registry inspection. Supply the full certified snapshot directory and the
+published multi-platform backend and frontend image references, pinned by
+index digest. The builder verifies both payloads against the certified manifest,
+checks compatibility with the checkout, inspects all four image indexes for Linux
+AMD64 and ARM64, and writes one ZIP and its SHA-256 sidecar.
+
+```sh
+uv run --frozen python -m scripts.installer.build_compose_release \
+  --snapshot /path/to/certified-snapshot --output /path/to/output \
+  --version 2026.12.24-0123456789ab --commit 0123456789abcdef0123456789abcdef01234567 \
+  --backend registry.example/backend@sha256:REPLACE_WITH_REAL_INDEX_DIGEST \
+  --frontend registry.example/frontend@sha256:REPLACE_WITH_REAL_INDEX_DIGEST
+```
+
+The snapshot must have been certified for the same checkout. The separate paired
+Mongo archive must be published as `smaug-mongo.archive.xz` before automatic mirror
+synchronization can finish. By default it is fetched from the candidate release.
+Pass `--mongo-release VERSION` when that certified archive already exists under
+another release. This builder does not publish it. Its certified size and hash are
+included in the package seed.
+
+## Install and update
+
+Verify the ZIP's SHA-256 sidecar before extracting it. Start Docker, extract the ZIP,
+then run the entrypoint for the operating system from a terminal in that directory.
+
+```text
+Windows:  install-windows.bat full     (or backend)
+macOS:    ./install-macos.command full (or backend)
+Linux:    ./install-linux.sh full      (or backend)
+```
+
+The default edition is `full`. Backend starts MongoDB, PostgreSQL and the API without
+pulling the frontend image. Full additionally starts the web interface at
+http://localhost:3000. The API is at http://localhost:8000. Docker downloads missing
+images. First synchronization also downloads the separate Mongo archive. Keep the
+extracted files until installation completes.
+
+For a candidate update, extract the new package and run its matching `update-*`
+script with the desired edition. It reuses the `smaug-compose` project and requires
+an existing database on the exact schema in the candidate. It does not migrate
+across schemas. The installer stops if it finds existing project volumes.
+An interruption leaves the volumes available for investigation. Do not remove
+volumes containing personal data. Recovery, installed-version migration, and
+rollback are subsequent phases of #386.
+
+The setup verifies the supplied files, restores PostgreSQL in a transaction, checks
+the certified schema and row counts, records the paired Mongo seed, and starts the
+selected services. As with the existing prepared installer, use Docker Desktop for
+routine start and stop. This experimental candidate is not yet a replacement for
+the public installer.
+
+## Windows baseline for #387
+
+On 2026-12-24 the reference machine ran Windows 11 Pro build 26300 on a Ryzen
+5 7600X, with a 1 Gbit/s Ethernet link, WSL 2 (3.0.5.0), Docker Desktop
+(Engine 29.9.3, Compose 5.7.0), 12 logical CPUs and 15.18 GiB of Docker RAM.
+The link speed describes the adapter. Internet throughput varied.
+
+Both paths used the four cached Linux AMD64 images from
+`2026.12.13-6f001f1e0863`, schema `0049` and snapshot
+`06916648c76f26572b6da7d2724bee1e1082df3896939f0492c645910314235d`.
+All four registry indexes included Linux AMD64 and ARM64. The package contained
+40,704,827 bytes including the 40,683,242-byte PostgreSQL dump. The paired
+1,884,401,072-byte MongoDB archive stayed separate.
+
+The 25 GiB peak estimate allowed for the certified restore peak (about 9 GiB),
+local and container archive copies, extraction, indexes and update workspace.
+Before the first run, Windows had 197.6 GiB free and the Docker WSL disk had
+907.7 GiB free. Each run used fresh volumes and finished cleanup before the
+next restore. No shared image cache was cleared.
+
+| Warm run | Extraction | First successful GET /analysis/PETR4 | All selected services healthy |
+| --- | ---: | ---: | ---: |
+| Native Full import | 0.43 s including verification | 18.11 s | 32.34 s |
+| ZIP Backend | 0.034 s | 16.45 s | 20.21 s |
+| ZIP Full | 0.032 s | 16.23 s | 30.59 s |
+
+Windows Application Control blocked the downloaded executable (4551). A local
+Go test used the native manager from `9300dfb` to stage the embedded payload
+and run the initial import. Native timings include staging and exclude desktop
+registration. ZIP timings start at the extracted Windows launcher. Both
+editions ran from paths with spaces and accents. Backend started only the API
+and databases. Full also served the PETR4 page. Same-schema updates passed.
+
+The tested version had no accessible public release asset. Native automatic
+synchronization failed without the archive. With the verified MongoDB archive
+cached locally, the native repeat reached PETR4 in 17.13 s and completed in
+20 min 42 s from import start, excluding 115.7 s of cache preparation. The
+worker updated 396 tickers and left 29 unchanged, with a new data revision.
+The ZIP tests initially disabled refresh to separate installation from cache
+preparation. The first Full synchronization was interrupted after a 137.5 s
+local copy and is excluded from the completion timings.
+
+The completed Full run used fresh volumes and the same certified inputs.
+Installation took 30.64 s. A temporary container copied the paired archive
+from a read-only host mount to the source volume in 8.80 s. The Windows update
+launcher re-enabled refresh. The first poll confirming completion came
+20 min 31 s after launching the update, or 21 min 11 s after launching the
+installation, including the local copy. The worker itself reported 20 min 14 s.
+The API reported 396 updated, 29 unchanged and no issues. Its data revision
+changed to the same revision as the native run, and PETR4 remained queryable.
+These checks compare publication status and counts, not every indicator value.
+
+These measurements exclude a cold image pull, network download of the
+installer and paired archive, and a rebuild from CVM/B3 without snapshots.
+They do not establish end-to-end release performance. Linux and macOS
+launchers were exercised in a Linux shell with a simulated Docker CLI.
