@@ -14,6 +14,7 @@ if (-not $checksums) { throw 'Empty checksum list.' }
 $checksums | ForEach-Object {
     if ($_ -cnotmatch '^[0-9a-f]{64}  [A-Za-z0-9._-]+$') { throw 'Invalid checksum entry.' }
     $parts = $_ -split '  ', 2
+    if ($Mode -eq 'update' -and $parts[1] -eq 'postgres.dump') { return }
     $stream = [System.IO.File]::OpenRead((Join-Path $PSScriptRoot $parts[1]))
     try {
         $digest = [System.Security.Cryptography.SHA256]::Create()
@@ -54,17 +55,75 @@ if ($existing.Count -eq 0) {
     try { $status = Status-Run @statusArgs }
     catch { throw 'Could not inspect installation state. Check the error above; if another installation is running, wait and retry. Preserve the volumes.' }
 }
-if ($status -notin @('full', 'backend', 'reserved', 'pending')) { throw 'Unrecognized installation state.' }
+if ($status -notin @('full', 'backend', 'reserved', 'pending','runtime')) { throw 'Unrecognized installation state.' }
 if ($Mode -eq 'update' -and $status -in @('reserved', 'pending')) { throw 'Installation is incomplete. Run install to resume.' }
 if ($status -ne 'reserved') {
     try { Invoke-Docker volume inspect smaug-compose_mongo-data smaug-compose_postgres-data 2>$null | Out-Null }
     catch { throw 'Installation databases are missing. Preserve the volumes and restore the missing data before retrying.' }
 }
+function Invoke-RuntimeAction($Name, $Step, $Selected) {
+    if ($Name -cnotin @('active','candidate','trial') -or $Selected -cnotin @('full','backend')) { throw 'Invalid runtime request' }
+    $base = @('compose','--project-name','smaug-compose','-f',".smaug/$Name.yaml",'--profile','full')
+    $services = @('api')
+    if ($Selected -eq 'full') { $services += 'frontend' }
+    switch ($Step) {
+        'validate' {
+            Invoke-Docker @base config --quiet
+            Invoke-Docker @base pull --policy missing mongo postgres @services
+        }
+        'databases' { Invoke-Docker @base up -d --wait mongo postgres }
+        'stop' { Invoke-Docker @base stop @services }
+        'start' { Invoke-Docker @base up -d --wait @services }
+        'migrate' { Invoke-Docker @base run --rm --no-deps -T migrate }
+        'check' { Invoke-Docker @base run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade check }
+        'probe' {
+            Invoke-Docker @base run --rm --no-deps -T cli check-installation
+            Invoke-Docker @base exec -T api python -m smaug.entrypoints.runtime_upgrade probe
+        }
+        default { throw 'Invalid runtime action' }
+    }
+}
+function Invoke-Runtime {
+    Invoke-Docker volume inspect smaug-compose_sources smaug-compose_cache | Out-Null
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo.FileName = $env:ComSpec
+    $process.StartInfo.WorkingDirectory = $PSScriptRoot
+    $process.StartInfo.Arguments = "/d /c docker compose --project-name smaug-compose -f compose.yaml run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade $Mode $Edition"
+    $process.StartInfo.UseShellExecute = $false
+    $process.StartInfo.RedirectStandardInput = $true
+    $process.StartInfo.RedirectStandardOutput = $true
+    try {
+        $process.Start() | Out-Null
+        while ($null -ne ($line = $process.StandardOutput.ReadLine())) {
+            if ($line -ceq 'done') { break }
+            $request = $line.Split(' ')
+            try {
+                Invoke-RuntimeAction @request
+                $reply = 'ok'
+            } catch {
+                Write-Warning $_
+                $reply = 'failed'
+            }
+            $process.StandardInput.WriteLine($reply)
+        }
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0 -or $line -cne 'done') {
+            throw 'Upgrade interrupted. Preserve the volumes and rerun update.'
+        }
+        Write-Host 'Smaug is ready.'
+    } finally {
+        $process.StandardInput.Close()
+        $process.Dispose()
+    }
+}
+if ($Mode -eq 'update' -or $status -eq 'runtime') {
+    Invoke-Runtime
+    exit 0
+}
 Write-Host "Starting MongoDB and PostgreSQL..."
 try { Compose up -d --wait mongo postgres }
 catch { throw 'Could not start the databases. Check Docker and retry; existing data was preserved.' }
 $prepareArgs = @()
-if ($Mode -eq 'update') { $prepareArgs += '--check-existing' }
 if ($Edition) { $prepareArgs += @('--edition', $Edition) }
 Write-Host "Preparing and validating saved data..."
 try { $selected = Compose run --rm --no-deps -T prepare @prepareArgs }
