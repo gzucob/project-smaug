@@ -41,8 +41,8 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
         },
     }
     path.write_text(json.dumps(manifest))
-    contract = _manifest_contract(path)
-    monkeypatch.setattr(builder, "snapshot_contract", lambda _: contract)
+    contract = _manifest_contract(path, sha256(path))
+    monkeypatch.setattr(builder, "snapshot_contract", lambda _, **kwargs: contract)
     monkeypatch.setattr(builder, "validate_image", lambda _: None)
     monkeypatch.setattr(
         compose_contract.ScriptDirectory,

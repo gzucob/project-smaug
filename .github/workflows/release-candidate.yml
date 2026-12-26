@@ -32,7 +32,6 @@ jobs:
     env:
       RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id || vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,6 +42,7 @@ jobs:
       - name: Select a trusted snapshot handoff
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           EXPLICIT_SNAPSHOT: ${{ inputs.test_only }}
           REQUESTED_SNAPSHOT_RUN_ID: ${{ inputs.snapshot_run_id }}
         run: |
@@ -58,23 +58,23 @@ jobs:
             --arg repo "$GITHUB_REPOSITORY" \
             '.head_repository.full_name == $repo and .conclusion == "success" and .event == "workflow_dispatch" and .path == ".github/workflows/prepared-snapshot.yml" and (.head_branch == "main" or .head_branch == "develop")'
       - name: Download the certified snapshot for the build
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: gh run download "$SNAPSHOT_RUN_ID" --name prepared-database-snapshot --dir "$RUNNER_TEMP/prepared"
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: '3.13'
       - name: Verify the certified snapshot before building images
+        id: snapshot
         run: |
           uv sync --frozen --no-dev
+          manifest=$(sha256sum "$RUNNER_TEMP/prepared/manifest.json" | cut -d' ' -f1)
           revision=$(uv run --no-sync python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared")
           [[ "$revision" =~ ^[a-f0-9]{64}$ ]]
+          echo "manifest_sha256=$manifest" >> "$GITHUB_OUTPUT"
           jq -r '.payloads[] | "- Certified \(.name) (\(.size_bytes) bytes)"' "$RUNNER_TEMP/prepared/manifest.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Image names
         id: names
         env:
@@ -88,6 +88,11 @@ jobs:
           else
             echo "tag=sha-$RELEASE_COMMIT" >> "$GITHUB_OUTPUT"
           fi
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build and push backend image
         uses: docker/build-push-action@v6
         id: backend
@@ -109,9 +114,12 @@ jobs:
           tags: ${{ steps.names.outputs.frontend }}:${{ steps.names.outputs.tag }}
           cache-from: type=gha,scope=release-frontend
           cache-to: type=gha,mode=max,scope=release-frontend
+      - name: End registry authentication after pushing images
+        run: docker logout ghcr.io
       - name: Build the universal Compose ZIP
         id: runtime
         env:
+          VERIFIED_MANIFEST: ${{ steps.snapshot.outputs.manifest_sha256 }}
           BACKEND_IMAGE: ${{ steps.names.outputs.backend }}@${{ steps.backend.outputs.digest }}
           FRONTEND_IMAGE: ${{ steps.names.outputs.frontend }}@${{ steps.frontend.outputs.digest }}
         run: |
@@ -119,6 +127,7 @@ jobs:
           version="$(date -u -d "@$epoch" +%Y.%m.%d)-${RELEASE_COMMIT:0:12}"
           uv run --no-sync python -m scripts.installer.build_compose_release \
             --snapshot "$RUNNER_TEMP/prepared" --output dist/compose \
+            --verified-manifest-sha256 "$VERIFIED_MANIFEST" \
             --version "$version" --commit "$RELEASE_COMMIT" \
             --backend "$BACKEND_IMAGE" --frontend "$FRONTEND_IMAGE"
           cd dist/compose
@@ -167,22 +176,21 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: read
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: installer-compose
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Restore the packaged PostgreSQL database and probe the application
+      - name: Install without registry credentials and probe the application
         env:
           EDITION: ${{ matrix.edition }}
           VERSION: ${{ needs.build.outputs.version }}
           AUTO_PRICE_REFRESH: 'false'
         run: |
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          # Keep user-installed CLI plugins discoverable without copying auth settings.
+          jq -n --arg plugins "$HOME/.docker/cli-plugins" '{cliPluginsExtraDirs: [$plugins]}' > "$DOCKER_CONFIG/config.json"
+          unset DOCKER_AUTH_CONFIG GH_TOKEN GITHUB_TOKEN
           sha256sum --strict --check *.sha256
           unzip -q "smaug-compose-$VERSION.zip" -d bundle
           cd bundle
@@ -190,6 +198,9 @@ jobs:
           test ! -e mongo.archive.xz
           test -z "$(docker volume ls -q --filter 'name=^smaug-compose_')"
           trap 'docker compose -p smaug-compose -f compose.yaml --profile full --profile tools down -v' EXIT
+          services=(mongo postgres api)
+          if [[ "$EDITION" == full ]]; then services+=(frontend); fi
+          docker compose -p smaug-compose -f compose.yaml --profile full pull --policy always "${services[@]}"
           sh install-linux.sh "$EDITION"
           curl -fsS http://localhost:8000/ready | jq -e '.data == "prepared"'
           if [[ "$EDITION" == full ]]; then curl -fsS http://localhost:3000/ -o /dev/null; fi

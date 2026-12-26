@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from scripts.installer import build_compose_release as release
+from scripts.installer import release_snapshot
 
 from tests.test_distribution_snapshot import make_snapshot
 from tests.test_distribution_snapshot import snapshot as snapshot_tools
@@ -48,7 +49,7 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
         "manifest_sha256": release.sha256(snapshot / "manifest.json"),
         "data_revision": "f" * 64,
     }
-    monkeypatch.setattr(release, "snapshot_contract", lambda _: contract)
+    monkeypatch.setattr(release, "snapshot_contract", lambda _, **kwargs: contract)
     assets = tmp_path / "assets"
     shutil.copytree(release.ASSETS, assets)
     (assets / "unexpected.txt").write_text("not part of the package")
@@ -150,7 +151,7 @@ def test_image_validation_requires_multiarch_index(
 def test_snapshot_rejection_precedes_package_creation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def reject(_: Path) -> dict[str, str | int]:
+    def reject(_: Path, **kwargs: object) -> dict[str, str | int]:
         raise ValueError("incompatible manifest")
 
     monkeypatch.setattr(release, "snapshot_contract", reject)
@@ -169,7 +170,7 @@ def test_corrupt_paired_mongo_is_rejected_by_snapshot_verifier(
     expected = make_snapshot(directory)
     (directory / "mongo.archive.xz").write_bytes(b"wrong archive")
 
-    def verify(path: Path) -> dict[str, str | int]:
+    def verify(path: Path, **kwargs: object) -> dict[str, str | int]:
         snapshot_tools.verify_payloads(path, expected)
         raise AssertionError("Expected verification to fail")
 
@@ -425,3 +426,28 @@ def test_posix_launcher_reserves_and_resumes_safely(
     (stage / "postgres.dump").write_bytes(b"modified")
     assert subprocess.run(install, cwd=stage, capture_output=True).returncode != 0
     assert not commands.exists()
+
+
+def test_packaging_reuses_only_a_pinned_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("{}")
+    digest = release.sha256(manifest)
+    calls: list[list[str]] = []
+
+    def verify(cmd: list[str], *, cwd: Path, check: bool) -> None:
+        assert check
+        assert cwd == release.ROOT
+        calls.append(cmd[2:])
+        manifest.write_text("changed")
+
+    monkeypatch.setattr(subprocess, "run", verify)
+    for pin in (None, digest):
+        manifest.write_text("{}")
+        with pytest.raises(ValueError, match="manifest changed"):
+            release_snapshot.snapshot_contract(tmp_path, verified_manifest_sha256=pin)
+    assert calls == [
+        ["verify", str(tmp_path)],
+        ["verify-manifest", str(tmp_path), "--manifest-sha256", digest],
+    ]

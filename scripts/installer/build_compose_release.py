@@ -59,6 +59,8 @@ def build_package(
     backend: str,
     frontend: str,
     mongo_release: str | None = None,
+    *,
+    verified_manifest_sha256: str | None = None,
 ) -> Path:
     """Verify inputs and create the ZIP and its SHA-256 sidecar."""
     if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}", version):
@@ -68,7 +70,9 @@ def build_package(
     mongo_release = mongo_release or version
     if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}", mongo_release):
         raise ValueError("Invalid Mongo snapshot release")
-    contract = snapshot_contract(snapshot)
+    contract = snapshot_contract(
+        snapshot, verified_manifest_sha256=verified_manifest_sha256
+    )
     images = {
         "mongo": contract["mongo_image"],
         "postgres": contract["postgres_image"],
@@ -211,6 +215,10 @@ def main() -> None:
     parser.add_argument(
         "--mongo-release", help="Release hosting the paired Mongo asset"
     )
+    parser.add_argument(
+        "--verified-manifest-sha256",
+        help="Manifest digest from a full verification in the same trusted CI job",
+    )
     args = parser.parse_args()
     print(
         build_package(
@@ -221,6 +229,7 @@ def main() -> None:
             args.backend,
             args.frontend,
             args.mongo_release,
+            verified_manifest_sha256=args.verified_manifest_sha256,
         )
     )
 
