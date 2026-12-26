@@ -167,11 +167,7 @@ jobs:
     needs: build
     strategy:
       matrix:
-        include:
-          - runner: ubuntu-22.04
-            edition: full
-          - runner: ubuntu-22.04-arm
-            edition: backend
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -182,7 +178,6 @@ jobs:
           name: installer-compose
       - name: Install without registry credentials and probe the application
         env:
-          EDITION: ${{ matrix.edition }}
           VERSION: ${{ needs.build.outputs.version }}
           AUTO_PRICE_REFRESH: 'false'
         run: |
@@ -197,10 +192,8 @@ jobs:
           sha256sum --strict --check SHA256SUMS
           test ! -e mongo.archive.xz
           test -z "$(docker volume ls -q --filter 'name=^smaug-compose_')"
-          trap 'docker compose -p smaug-compose -f compose.yaml --profile full --profile tools down -v' EXIT
-          services=(mongo postgres api)
-          if [[ "$EDITION" == full ]]; then services+=(frontend); fi
-          docker compose -p smaug-compose -f compose.yaml --profile full pull --policy always "${services[@]}"
-          sh install-linux.sh "$EDITION"
+          trap 'docker compose -p smaug-compose -f compose.yaml --profile tools down -v' EXIT
+          docker compose -p smaug-compose -f compose.yaml pull --policy always mongo postgres api frontend
+          sh install-linux.sh
           curl -fsS http://localhost:8000/ready | jq -e '.data == "prepared"'
-          if [[ "$EDITION" == full ]]; then curl -fsS http://localhost:3000/ -o /dev/null; fi
+          curl -fsS http://localhost:3000/ -o /dev/null

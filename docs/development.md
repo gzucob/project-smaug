@@ -6,14 +6,14 @@ Este documento cobre a execução pelo código, operação avançada e desenvolv
 
 ## Operação
 
-As duas versões usam o mesmo backend Python, MongoDB para o espelho CVM/B3 e
-PostgreSQL para as análises. A versão `full` acrescenta o frontend Next.js.
-O MCP consulta a API nas duas versões.
+O Smaug usa o backend Python, MongoDB para o espelho CVM/B3 e
+PostgreSQL para as análises. O painel usa Next.js.
+O MCP consulta a API local.
 
 ```text
 docker compose -p smaug-compose -f .smaug/active.yaml ps
 docker compose -p smaug-compose -f .smaug/active.yaml logs api
-docker compose -p smaug-compose -f .smaug/active.yaml --profile full stop
+docker compose -p smaug-compose -f .smaug/active.yaml stop api frontend mongo postgres
 ```
 
 Use esses comandos na pasta extraída. Para portas personalizadas, defina

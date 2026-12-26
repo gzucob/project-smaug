@@ -13,10 +13,7 @@ O Smaug usa Docker Compose. Quando o pacote estiver publicado no
 inicie o Docker e siga o [guia de instalação](docs/installation.md).
 O mesmo arquivo atende Windows, macOS e Linux.
 
-| Versão | Inclui |
-|---|---|
-| **Completo** (`full`) | Interface web, API, MCP e bancos de dados |
-| **Backend** (`backend`) | API, MCP e bancos de dados, sem interface web |
+O Smaug inclui o painel web, o cálculo de indicadores, a API, o MCP e as atualizações.
 
 A aplicação lê os dados do PostgreSQL assim que a instalação termina.
 O MongoDB e a sincronização com CVM e B3 são preparados em segundo plano.
@@ -29,7 +26,7 @@ serviços e use o script de atualização do seu sistema para confirmar novas ve
 ## MCP
 
 O [guia do MCP](docs/mcp.md) explica como conectar o cliente ao serviço
-Compose nas duas edições.
+Compose.
 
 ## Desenvolvimento
 

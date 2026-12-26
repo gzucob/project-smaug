@@ -39,15 +39,14 @@ Verify the ZIP's SHA-256 sidecar before extracting it. Start Docker, extract the
 then run the entrypoint for the operating system from a terminal in that directory.
 
 ```text
-Windows:  install-windows.bat full     (or backend)
-macOS:    ./install-macos.command full (or backend)
-Linux:    ./install-linux.sh full      (or backend)
+Windows:  install-windows.bat
+macOS:    ./install-macos.command
+Linux:    ./install-linux.sh
 ```
 
-The first installation defaults to `full`. Backend starts MongoDB, PostgreSQL and
-the API without pulling the frontend image. Once the API returns a populated
-analysis summary, Full opens http://localhost:3000 and Backend prints the API
-address at http://localhost:8000. For occupied ports, free the port or set
+Smaug starts MongoDB, PostgreSQL, the API and the dashboard. Once the API
+returns a populated analysis summary, Smaug opens http://localhost:3000.
+The API is available at http://localhost:8000. For occupied ports, free the port or set
 `API_PORT` and `WEB_PORT` in the launching shell before retrying. Reuse those
 settings when resuming initial preparation. The completed installation records
 the ports and refresh settings for subsequent software upgrades.
@@ -64,13 +63,13 @@ from the beginning.
 
 ### Follow an update
 
-In Full, expand the update summary on the home page. The installed revision
+Expand the update summary on the home page. The installed revision
 remains available while the first synchronization runs. Subsequent updates
 show the last successful completion time. The download uses certified bytes
 and calculation uses the selected ticker count. Stages without known totals
 show their name only.
 
-In either edition, run the following from the extracted ZIP directory:
+Run the following from the extracted ZIP directory:
 
 ```sh
 docker compose --project-name smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch
@@ -85,13 +84,12 @@ when available. An interrupted worker can resume on the next startup.
 ### Resume an interrupted installation
 
 Start Docker and rerun the same `install-*` script from the original package.
-The installation volume remembers the edition, so the argument can be omitted.
 If another preparation is running, wait for it to finish. The installer checks
 the saved identity against both databases. An interrupted SQL transaction rolls
 back. A committed import is recognized even if the launcher stopped before
 recording completion. Existing favorites and published results are preserved.
 
-Keep the ZIP and the project's volumes. If ownership, edition or release checks
+Keep the ZIP and the project's volumes. If ownership or release checks
 fail, check that the original package and volumes are available. Do not remove
 volumes to bypass these checks. Earlier experimental packages without an
 installation identity cannot be adopted automatically.
@@ -107,7 +105,7 @@ package are supported. Native installations are outside this workflow.
 The launcher reports the installed and target versions. It checks the latest
 GitHub release, the asset digest, tag and commit ancestry, compatible database
 majors, data contracts, Compose layout, backend code and Alembic revision.
-It obtains pinned images for the installed edition before stopping the app.
+It obtains pinned images for all services before stopping the app.
 A missing asset, unsupported change or failed download leaves the current
 services available. Running an update at the current version checks readiness
 without migrating. Software upgrades never import a new seed or dump.
@@ -116,7 +114,7 @@ The installation volume holds the active runtime and the recovery journal.
 Before a schema change the launcher restores a local PostgreSQL backup to a
 temporary database and verifies its revision. The candidate starts with automatic
 refresh disabled for the first checks. Both the API and an MCP stdio client must
-read persisted analyses. Full also requires a healthy frontend. After validation
+read persisted analyses. The dashboard must also pass its health check. After validation
 with the saved settings the new runtime becomes active. The temporary backup is
 removed after successful activation or recovery.
 
@@ -131,9 +129,9 @@ for Compose commands such as the refresh observer above. The original
 `compose.yaml` remains the bootstrap for the scripts. To connect an MCP client
 independently of the package path, use command `docker` with arguments
 `exec -i smaug-compose-api-1 smaug-mcp`. Reconnect after service replacement.
-The client uses the running API container's version in either edition.
+The client uses the running API container's version.
 
-## Windows baseline for #387
+## Historical Windows baseline for #387
 
 On 2026-12-24 the reference machine ran Windows 11 Pro build 26300 on a Ryzen
 5 7600X, with a 1 Gbit/s Ethernet link, WSL 2 (3.0.5.0), Docker Desktop

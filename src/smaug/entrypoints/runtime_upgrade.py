@@ -18,7 +18,6 @@ from smaug.shared.infrastructure.software_status import record_runtime
 from smaug.shared.infrastructure.upgrade_postgres import UpgradePostgres
 from smaug.shared.installation_state import (
     INSTALLATION_ROOT,
-    Edition,
     InstallationError,
     installation_lock,
     load_state,
@@ -72,7 +71,7 @@ async def probe_mcp() -> None:
             raise InstallationError("MCP cannot read analyses")
 
 
-def main(mode: str, edition: str = "") -> None:
+def main(mode: str) -> None:
     if mode == "recalculate":
         asyncio.run(apply_calculations(Path("/input")))
         return
@@ -89,16 +88,14 @@ def main(mode: str, edition: str = "") -> None:
         state = load_state(INSTALLATION_ROOT)
         if state is None:
             raise InstallationError("Missing installation state")
-        state.require_edition(Edition(edition) if edition else None)
-        selected = state.edition
 
         def host(name: str, action: str) -> None:
-            print(name, action, selected, flush=True)
+            print(name, action, flush=True)
             if input().rstrip("\r") != "ok":
                 raise InstallationError(f"Compose failed: {name} {action}")
 
         def confirm(version: str) -> bool:
-            print("confirm", version, selected, flush=True)
+            print("confirm", version, flush=True)
             return input().strip() == "ok"
 
         pg = UpgradePostgres(

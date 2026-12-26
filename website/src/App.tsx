@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { detectPlatform, dockerURL, downloadURL, githubURL, installerName, launchCommand, parsePublishedRelease } from './downloads';
-import type { Edition, Platform, PublishedRelease } from './downloads';
+import type { PublishedRelease } from './downloads';
 
 export function App() {
-  const [platform, setPlatform] = useState<Platform | ''>(() => detectPlatform(navigator.userAgent));
-  const [edition, setEdition] = useState<Edition>('full');
+  const platform = detectPlatform(navigator.userAgent, navigator.maxTouchPoints);
+  const system = platform && { windows: 'Windows', macos: 'macOS', linux: 'Linux' }[platform];
   const [release, setRelease] = useState<PublishedRelease | null>(null);
   const [loading, setLoading] = useState(true);
   const filename = release?.version ? installerName(release.version) : '';
@@ -45,7 +45,7 @@ export function App() {
               <h2 id="download-title">Baixar o Smaug</h2>
               {release?.version && <span className="version">{release.version.split('-')[0]}</span>}
             </div>
-            <p className="edition-description mt-4">Um único ZIP para Windows, macOS e Linux. Compatível com Intel, AMD e ARM64.</p>
+            <p className="download-description mt-4">Um único ZIP para Windows, macOS e Linux. Compatível com Intel, AMD e ARM64.</p>
             <div aria-live="polite">
               {download ? (
                 <a className="download-button flex items-center justify-between gap-4" href={download}>
@@ -59,30 +59,10 @@ export function App() {
 
         <section className="getting-started" aria-labelledby="start-title">
           <h2 id="start-title">Para começar</h2>
-          <div className="grid items-end gap-5 sm:grid-cols-2 mt-5">
-            <label className="field-label">Sistema
-              <select value={platform} onChange={(event) => setPlatform(event.target.value as Platform)}>
-                <option value="" disabled>Escolha o sistema</option>
-                <option value="windows">Windows</option>
-                <option value="macos">macOS</option>
-                <option value="linux">Linux</option>
-              </select>
-            </label>
-            <fieldset className="edition-selector mt-5 grid grid-cols-2 gap-1">
-              <legend className="sr-only">Versão do Smaug</legend>
-              {(['full', 'backend'] as const).map((value) => (
-                <label key={value} className="edition-option">
-                  <input type="radio" name="edition" value={value} checked={edition === value} onChange={() => setEdition(value)} />
-                  <span>{value === 'full' ? 'Completo' : 'Backend'}</span>
-                </label>
-              ))}
-            </fieldset>
-          </div>
-          <p className="edition-description">{edition === 'full' ? 'Interface web, API e MCP.' : 'API e MCP, sem interface web.'} Os mesmos dados nas duas versões.</p>
           <ol className="mt-7 grid gap-7 md:grid-cols-3 md:gap-9">
             <li><span className="step-number" aria-hidden="true">1</span><h3>Inicie o Docker</h3><p><a href={dockerURL(platform)}>Instale o Docker Desktop <span aria-hidden="true">↗</span></a> e aguarde a inicialização.</p></li>
-            <li><span className="step-number" aria-hidden="true">2</span><h3>Extraia o ZIP</h3><p>Guarde a pasta para futuras atualizações. Abra o terminal nessa pasta.</p></li>
-            <li><span className="step-number" aria-hidden="true">3</span><h3>Execute o instalador</h3><p>{platform ? <code>{launchCommand(platform, edition)}</code> : 'Escolha o sistema para ver o comando.'}</p></li>
+            <li><span className="step-number" aria-hidden="true">2</span><h3>Extraia o ZIP</h3><p>Guarde a pasta para futuras atualizações. Abra {platform === 'windows' ? 'o PowerShell' : 'o terminal'} nessa pasta.</p></li>
+            <li><span className="step-number" aria-hidden="true">3</span><h3>Execute {system ? 'no ' + system : 'o instalador'}</h3><p>{platform ? <code>{launchCommand(platform)}</code> : <a href={githubURL + '/blob/main/docs/installation.md'}>Consulte os comandos para Windows, macOS e Linux</a>}</p></li>
           </ol>
         </section>
       </main>

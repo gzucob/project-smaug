@@ -9,7 +9,7 @@ const filename = installerName(version);
 const asset = `${githubURL}/releases/download/${version}/${filename}`;
 
 await measureBrowser(process.argv[2], website, async ({ browser, url, collect }) => {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ userAgent: "Windows NT 10.0" });
   page.setDefaultTimeout(8000);
   let respond;
   const releaseReady = new Promise((done) => { respond = done; });
@@ -25,17 +25,31 @@ await measureBrowser(process.argv[2], website, async ({ browser, url, collect })
   await download.waitFor();
   assert.equal(await download.getAttribute("href"), asset);
   assert.equal(await page.getByRole("link", { name: "Verificar SHA-256" }).getAttribute("href"), asset + ".sha256");
-  const system = page.getByRole("combobox", { name: /^Sistema/ });
-  await system.selectOption("windows");
-  await page.getByText(".\\install-windows.bat full").waitFor();
-  await system.selectOption("macos");
-  await page.getByText("sh install-macos.command full").waitFor();
-  await page.getByRole("radio", { name: "Backend" }).check();
-  await system.selectOption("linux");
-  await page.getByText("sh install-linux.sh backend").waitFor();
-  assert.equal(await download.getAttribute("href"), asset);
+  assert.equal(await page.locator("select, input[type=radio]").count(), 0);
+  assert.equal(await page.locator("code").textContent(), ".\\install-windows.bat");
+  await page.getByText(/Abra o PowerShell/).waitFor();
   await collect(page);
   await page.close();
+
+  for (const [userAgent, command] of [
+    ["Macintosh", "sh install-macos.command"],
+    ["X11; Linux", "sh install-linux.sh"],
+    ["Android; Linux", null],
+    ["unknown", null],
+  ]) {
+    const device = await browser.newPage({ userAgent });
+    await device.route("**/release.json", (route) => route.fulfill({ json: { version, assets: { [filename]: asset, [filename + ".sha256"]: asset + ".sha256" } } }));
+    await device.goto(url);
+    const link = device.getByRole("link", { name: "Baixar Smaug (.zip)" });
+    assert.equal(await link.getAttribute("href"), asset);
+    if (command) assert.equal(await device.locator("code").textContent(), command);
+    else {
+      assert.equal(await device.locator("code").count(), 0);
+      await device.getByRole("link", { name: /Consulte os comandos/ }).waitFor();
+    }
+    await collect(device);
+    await device.close();
+  }
 
   const failure = await browser.newPage();
   failure.setDefaultTimeout(8000);

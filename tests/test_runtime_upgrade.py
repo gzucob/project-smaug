@@ -14,7 +14,6 @@ from smaug.entrypoints import runtime_upgrade as launcher
 from smaug.shared import installation_state
 from smaug.shared.infrastructure import runtime_upgrade as upgrades
 from smaug.shared.installation_state import (
-    Edition,
     InstallationError,
     InstallationState,
     ReleaseBinding,
@@ -116,7 +115,6 @@ def test_published_downloads_only_runtime_and_checks_ancestry(
 def upgrade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> upgrades.Upgrade:
     package = runtime()
     state = InstallationState(
-        edition=Edition.BACKEND,
         phase="ready",
         installation_id=uuid4(),
         postgres_identity="1:2",
@@ -312,21 +310,19 @@ async def test_mcp_probe_requires_persisted_analysis(
         await launcher.probe_mcp()
 
 
-def test_relocated_full_installation_uses_saved_runtime_without_network(
+def test_relocated_installation_uses_saved_runtime_without_network(
     upgrade: upgrades.Upgrade, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     upgrade.run(True)
     moved = upgrade.root / "moved"
     moved.mkdir()
     monkeypatch.setattr(upgrades, "published", lambda _: pytest.fail("offline restart"))
-    state = upgrade.state.model_copy(update={"edition": Edition.FULL})
     host = Mock()
     reopened = upgrades.Upgrade(
-        upgrade.root, moved, state, runtime(), upgrade.pg, "", host
+        upgrade.root, moved, upgrade.state, runtime(), upgrade.pg, "", host
     )
     reopened.run(False)
     assert reopened.active == runtime("b", "002")
-    assert reopened.state.edition == Edition.FULL
     assert "port: 8123" in (moved / "active.yaml").read_text()
     host.assert_called_with("active", "probe")
 

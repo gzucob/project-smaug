@@ -121,7 +121,9 @@ def test_candidate_reuses_verification_and_installs_anonymously() -> None:
     assert "cliPluginsExtraDirs" in script
     assert script.index("export DOCKER_CONFIG") < script.index("pull --policy always")
     assert script.index("pull --policy always") < script.index("sh install-linux.sh")
-    assert 'if [[ "$EDITION" == full ]]; then services+=(frontend)' in script
+    assert "pull --policy always mongo postgres api frontend" in script
+    assert "EDITION" not in script
+    assert "curl -fsS http://localhost:3000/" in script
 
 
 @pytest.mark.parametrize(

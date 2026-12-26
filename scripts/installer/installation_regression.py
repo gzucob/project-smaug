@@ -53,7 +53,6 @@ def check_mcp(
     *,
     expected_status: str,
     ticker: str | None = None,
-    setup_edition: str = "backend",
 ) -> None:
     """Exercise the installed stdio command using only the Python standard library."""
     process = subprocess.Popen(
@@ -112,14 +111,12 @@ def check_mcp(
             "tools/call",
             {
                 "name": "get_setup_guide",
-                "arguments": {"platform": "linux", "edition": setup_edition},
+                "arguments": {"platform": "linux"},
             },
         )
         assert not guide.get("isError", False), guide
         assert "docker compose" in guide["structuredContent"]["markdown"]
-        resource = call(
-            4, "resources/read", {"uri": f"smaug://setup/linux/{setup_edition}"}
-        )
+        resource = call(4, "resources/read", {"uri": "smaug://setup/linux"})
         assert resource["contents"][0]["text"] == guide["structuredContent"]["markdown"]
         status = call(5, "tools/call", {"name": "get_service_status", "arguments": {}})
         assert not status.get("isError", False), status
@@ -170,8 +167,6 @@ def verify_installation() -> None:
         f"smaug-ci-{uuid4().hex}",
         "--file",
         str(assets / "compose.yaml"),
-        "--profile",
-        "full",
         "--profile",
         "tools",
     ]
@@ -309,7 +304,7 @@ asyncio.run(verify())
         run(*compose, "stop", "api")
         check_mcp(tool, expected_status="api_unavailable")
         run(*compose, "up", "-d", "--wait", "api", "frontend")
-        check_mcp(tool, expected_status="ready", ticker="PETR4", setup_edition="full")
+        check_mcp(tool, expected_status="ready", ticker="PETR4")
         with urllib.request.urlopen(
             f"http://127.0.0.1:{web}/ticker/PETR4", timeout=60
         ) as page:

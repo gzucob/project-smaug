@@ -318,11 +318,9 @@ async def test_stdio_subprocess_discovers_tools_and_reads_http() -> None:
             result = await client.call_tool("list_portfolio")
             assert not result.is_error
             assert result.structured_content["items"] == [{"ticker": "BBAS3"}]
-            guide = await client.call_tool(
-                "get_setup_guide", {"platform": "linux", "edition": "backend"}
-            )
+            guide = await client.call_tool("get_setup_guide", {"platform": "linux"})
             assert not guide.is_error
-            resource = await client.read_resource("smaug://setup/linux/backend")
+            resource = await client.read_resource("smaug://setup/linux")
             assert isinstance(resource.contents[0], TextResourceContents)
             assert resource.contents[0].text == guide.structured_content["markdown"]
             status = await client.call_tool("get_service_status")

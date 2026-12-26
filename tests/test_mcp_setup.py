@@ -16,16 +16,14 @@ from smaug.shared.config import Settings
 from smaug.shared.mcp_setup import (
     README_END,
     README_START,
-    SetupEdition,
     SetupPlatform,
     render_setup_guide,
 )
 
 
-@pytest.mark.parametrize("edition", ["backend", "full"])
 @pytest.mark.parametrize("platform", ["all", "linux", "macos", "windows"])
 async def test_setup_tool_and_resources_work_without_http(
-    platform: SetupPlatform, edition: SetupEdition
+    platform: SetupPlatform,
 ) -> None:
     def offline(request: httpx.Request) -> httpx.Response:
         pytest.fail(f"Setup made an HTTP request: {request.url}")
@@ -33,16 +31,15 @@ async def test_setup_tool_and_resources_work_without_http(
     async with Client(
         create_server(Settings(), transport=httpx.MockTransport(offline))
     ) as client:
-        result = await client.call_tool(
-            "get_setup_guide", {"platform": platform, "edition": edition}
-        )
+        result = await client.call_tool("get_setup_guide", {"platform": platform})
         assert not result.is_error
         assert result.structured_content is not None
         content = result.structured_content
         assert content["platform"] == platform
-        assert content["edition"] == edition
+        assert "edition" not in content
         guide = content["markdown"]
-        assert f"**{edition}**" in guide
+        assert "backend" not in guide
+        assert "full" not in guide
         assert "@@EDITION@@" not in guide
         for name, heading in (
             ("linux", "### Linux e WSL"),
@@ -69,15 +66,17 @@ async def test_setup_tool_and_resources_work_without_http(
         assert (await client.list_resource_templates()).resource_templates
 
 
-async def test_setup_rejects_unsupported_options() -> None:
+async def test_setup_accepts_only_platform_and_ignores_retired_options() -> None:
     async with Client(create_server(Settings())) as client:
-        for args in (
-            {"platform": "freebsd"},
-            {"edition": "desktop"},
-            {"edition": "mcp"},
-        ):
-            result = await client.call_tool("get_setup_guide", args)
-            assert result.is_error
+        tools = (await client.list_tools()).tools
+        setup = next(tool for tool in tools if tool.name == "get_setup_guide")
+        assert set(setup.input_schema["properties"]) == {"platform"}
+        invalid = await client.call_tool("get_setup_guide", {"platform": "freebsd"})
+        assert invalid.is_error
+        for retired in ("backend", "full"):
+            result = await client.call_tool("get_setup_guide", {"edition": retired})
+            assert result.structured_content is not None
+            assert result.structured_content["markdown"] == render_setup_guide()
 
 
 def test_documentation_uses_the_packaged_setup_guide(
@@ -137,11 +136,9 @@ def test_documentation_tool_repairs_stale_generated_sections(
         guide_script.main()
 
 
-def test_packaged_guide_rejects_invalid_platform_and_edition() -> None:
+def test_packaged_guide_rejects_invalid_platform() -> None:
     with pytest.raises(ValueError, match="Unsupported setup platform"):
         render_setup_guide(cast("SetupPlatform", "freebsd"))
-    with pytest.raises(ValueError, match="Unsupported setup edition"):
-        render_setup_guide(edition=cast("SetupEdition", "mcp"))
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,6 @@
 export const repository = 'gzucob/project-smaug';
 export const githubURL = `https://github.com/${repository}`;
 export type Platform = 'windows' | 'macos' | 'linux';
-export type Edition = 'full' | 'backend';
 export type PublishedRelease = {
   version: string | null;
   assets: Record<string, string>;
@@ -23,13 +22,13 @@ export function installerName(version: string): string {
   return `smaug-compose-${version}.zip`;
 }
 
-export function launchCommand(platform: Platform, edition: Edition): string {
+export function launchCommand(platform: Platform): string {
   const script = { windows: '.\\install-windows.bat', macos: 'sh install-macos.command', linux: 'sh install-linux.sh' };
-  return `${script[platform]} ${edition}`;
+  return script[platform];
 }
 
-export function detectPlatform(userAgent: string): Platform | '' {
-  if (/Android|iPhone|iPad|iPod/i.test(userAgent)) return '';
+export function detectPlatform(userAgent: string, touchPoints = 0): Platform | '' {
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(userAgent) || (/Macintosh/i.test(userAgent) && touchPoints > 1)) return '';
   if (/Windows/i.test(userAgent)) return 'windows';
   if (/Macintosh|Mac OS X/i.test(userAgent)) return 'macos';
   if (/Linux/i.test(userAgent)) return 'linux';

@@ -2,8 +2,7 @@
 ## Instalar o Smaug
 
 O pacote `smaug-compose-VERSÃO.zip` atende Windows, macOS e Linux em AMD64 e ARM64.
-A edição **@@EDITION@@** usa os mesmos dados da outra edição. Escolha `full`
-para incluir a interface web ou `backend` para usar somente a API e o MCP.
+O Smaug inclui o painel web, o cálculo de indicadores, a API, o MCP e as atualizações.
 
 ### Instalar o Docker Desktop
 
@@ -18,20 +17,20 @@ Guarde a pasta, inclusive o diretório oculto `.smaug`, para as próximas execu�
 <!-- section:linux -->
 ### Linux e WSL
 
-Execute `sh install-linux.sh @@EDITION@@`. Para atualizar o software, execute
+Execute `sh install-linux.sh`. Para atualizar o software, execute
 `sh update-linux.sh`. No WSL, habilite a integração com a distribuição Linux
 no Docker Desktop.
 
 <!-- section:macos -->
 ### macOS
 
-Execute `sh install-macos.command @@EDITION@@`. Para atualizar o software,
+Execute `sh install-macos.command`. Para atualizar o software,
 execute `sh update-macos.command`.
 
 <!-- section:windows -->
 ### Windows
 
-No PowerShell, execute `.\install-windows.bat @@EDITION@@`. Para atualizar o
+No PowerShell, execute `.\install-windows.bat`. Para atualizar o
 software, execute `.\update-windows.bat`.
 
 <!-- section:operations -->
@@ -64,8 +63,8 @@ o comando de atualização e mantenha os volumes para permitir a recuperação.
 <!-- section:mcp -->
 ## MCP
 
-O MCP consulta a API local nas duas edições. Inicie os serviços do Smaug
-e configure um servidor de transporte stdio no seu cliente. Use `docker`
+O MCP consulta a API local diretamente. Você pode usar o MCP sem abrir o painel no navegador.
+Inicie os serviços do Smaug e configure um servidor de transporte stdio no seu cliente. Use `docker`
 como executável e substitua o caminho abaixo pelo caminho absoluto do arquivo
 `.smaug/active.yaml` da instalação. No Windows use barras normais no JSON,
 por exemplo `C:/Smaug/.smaug/active.yaml`.
