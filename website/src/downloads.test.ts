@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { detectPlatform, dockerURL, downloadURL, githubURL, installerName, parsePublishedRelease } from './downloads.ts';
 
-test('the universal ZIP is versioned and ignores system and edition', () => {
+test('the universal ZIP is versioned and ignores the system', () => {
   assert.equal(installerName('2026.10.18-aaaaaaaaaaaa'), 'smaug-compose-2026.10.18-aaaaaaaaaaaa.zip');
 });
 
@@ -10,12 +10,13 @@ test('platform suggestion does not treat phones as desktop installers', () => {
   assert.equal(detectPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'windows');
   assert.equal(detectPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X)'), 'macos');
   assert.equal(detectPlatform('Mozilla/5.0 (X11; Linux aarch64)'), 'linux');
+  assert.equal(detectPlatform('Macintosh', 5), '');
   for (const ua of ['Linux; Android 15', 'iPhone; CPU iPhone OS like Mac OS X', 'iPad; CPU OS like Mac OS X', 'unknown']) {
     assert.equal(detectPlatform(ua), '');
   }
 });
 
-test('Docker instructions match the current platform selection', () => {
+test('Docker instructions match the detected platform', () => {
   const base = 'https://docs.docker.com/desktop/setup/install/';
   assert.equal(dockerURL(''), base);
   assert.equal(dockerURL('windows'), base + 'windows-install/');
