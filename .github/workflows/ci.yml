@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       quality: ${{ steps.detect.outputs.quality }}
+      node-quality: ${{ steps.detect.outputs.node-quality }}
       frontend: ${{ steps.detect.outputs.frontend }}
       website: ${{ steps.detect.outputs.website }}
       generated-docs: ${{ steps.detect.outputs.generated-docs }}
@@ -132,6 +133,19 @@ jobs:
       - name: Pytest
         run: uv run --no-sync pytest
 
+  node-quality:
+    needs: changes
+    if: needs.changes.outputs.node-quality == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Node quality image
+        run: docker build -f scripts/quality/node.Dockerfile -t smaug-quality-node:26.15.1 .
+      - name: Run JavaScript quality gate
+        run: >-
+          docker run --rm --mount "type=bind,source=$PWD,target=/source,readonly"
+          smaug-quality-node:26.15.1 sh /source/scripts/quality/node_gate.sh
+
   frontend:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
@@ -143,7 +157,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '26.15.1'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
@@ -167,7 +181,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: env.SMAUG_TEST_INSTALLED_BROWSER == '1'
         with:
-          node-version: '24'
+          node-version: '26.15.1'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install the browser for the Next.js regression
@@ -207,7 +221,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: '26.15.1'
           cache: npm
           cache-dependency-path: website/package-lock.json
       - run: npm ci
@@ -216,7 +230,7 @@ jobs:
 
   regressions:
     name: Regressions
-    needs: [changes, workflows, generated-docs, quality, frontend, installer, website]
+    needs: [changes, workflows, generated-docs, quality, node-quality, frontend, installer, website]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:

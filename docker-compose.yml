@@ -72,6 +72,7 @@ services:
       MCP_API_BASE_URL: http://backend:8000
     entrypoint: [smaug-mcp]
   frontend:
+    image: smaug-frontend:node-26.15.1
     build: ./frontend
     restart: unless-stopped
     environment:

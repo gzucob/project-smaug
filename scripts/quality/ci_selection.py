@@ -8,6 +8,7 @@ import sys
 JOBS = frozenset(
     {
         "quality",
+        "node-quality",
         "frontend",
         "website",
         "generated-docs",
@@ -102,6 +103,9 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             "scripts/ingest_reps.sh",
             "scripts/profile_analysis.py",
             "scripts/quality/compose.yaml",
+            "scripts/quality/node.Dockerfile",
+            "scripts/quality/node.Dockerfile.dockerignore",
+            "scripts/quality/node_gate.sh",
             "scripts/quality/pre_push.py",
             "scripts/quality/python_coverage.py",
             "scripts/quality/python_gate.py",
@@ -113,6 +117,22 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             required.add("frontend")
         if path.startswith("website/"):
             required.add("website")
+        if path in {
+            "scripts/quality/node.Dockerfile",
+            "scripts/quality/node.Dockerfile.dockerignore",
+            "scripts/quality/node_gate.sh",
+            "scripts/quality/node_gate.test.mjs",
+            "scripts/quality/pre_push.py",
+            "scripts/quality/js_coverage.mjs",
+            "scripts/quality/js_coverage.test.mjs",
+            "scripts/quality/package.json",
+            "scripts/quality/package-lock.json",
+            "frontend/package.json",
+            "frontend/package-lock.json",
+            "website/package.json",
+            "website/package-lock.json",
+        }:
+            required.add("node-quality")
 
         if path in {
             "scripts/compose-release/images.json",

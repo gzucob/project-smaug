@@ -244,8 +244,8 @@ animation.
 
 ## Dev workflow & quality gate
 
-- The local pre-push gate requires **`npm run typecheck`** and
-  **`npm run build`** to pass.
+- The local pre-push gate runs **`npm run typecheck`** and **`npm run build`**
+  in Docker using Node.js 26.15.1; no host Node installation is required.
 - **Never run `npm run build` while `npm run dev` is running.** Both write
   `.next/`; the build clobbers the dev server's chunks and yields
   `MODULE_NOT_FOUND` / HTTP 500. Stop the dev server first (or delete `.next`

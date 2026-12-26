@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim AS builder
+FROM node:26.15.1-bookworm-slim AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -6,7 +6,7 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-FROM node:22-bookworm-slim
+FROM node:26.15.1-bookworm-slim
 LABEL org.opencontainers.image.source="https://github.com/gzucob/project-smaug" \
     org.opencontainers.image.licenses="Apache-2.0"
 WORKDIR /app

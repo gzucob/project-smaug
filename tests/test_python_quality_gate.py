@@ -1,5 +1,6 @@
 """A failed suite or coverage check fails closed and cleans its resources."""
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -7,6 +8,27 @@ from pathlib import Path
 import pytest
 from coverage import Coverage, CoverageData
 from scripts.quality import pre_push, python_coverage, python_gate
+
+
+def test_node_runtime_versions_are_aligned() -> None:
+    version = pre_push.NODE_IMAGE.removeprefix("smaug-quality-node:")
+    for name in (
+        "frontend/Dockerfile",
+        "website/Dockerfile",
+        "scripts/quality/node.Dockerfile",
+    ):
+        text = (pre_push.ROOT / name).read_text(encoding="utf-8")
+        assert re.findall(r"(?m)^FROM node:([^\s]+)", text) == [
+            f"{version}-bookworm-slim"
+        ] * (2 if name == "frontend/Dockerfile" else 1)
+    for name in (".github/workflows/ci.yml", ".github/workflows/release.yml"):
+        text = (pre_push.ROOT / name).read_text(encoding="utf-8")
+        versions = re.findall(r"node-version: ['\"]([^'\"]+)", text)
+        assert versions
+        assert set(versions) == {version}
+    compose = (pre_push.ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert f"image: smaug-frontend:node-{version}" in compose
+    assert f"image: smaug-website:node-{version}" in compose
 
 
 @pytest.mark.parametrize("failure", [0, 1])
@@ -46,7 +68,8 @@ def test_quality_gate_always_cleans_its_disposable_databases(
     [
         ("", 0),
         ("scripts/quality/python_gate.py", 1),
-        ("scripts/quality/js_coverage.mjs", 1),
+        ("run", 1),
+        ("build", 1),
     ],
 )
 def test_push_requires_success_from_every_suite(
@@ -64,20 +87,40 @@ def test_push_requires_success_from_every_suite(
         observed.append(command)
         return subprocess.CompletedProcess(command, int(failed_script in command))
 
-    monkeypatch.setattr(pre_push.shutil, "which", lambda _: "npm")
+    monkeypatch.setattr(pre_push.shutil, "which", lambda _: "docker")
     monkeypatch.setattr(subprocess, "run", run)
 
     assert pre_push.main() == expected
-    assert observed == [
-        [sys.executable, "scripts/quality/python_gate.py", "--coverage"],
-        ["npm", "run", "typecheck"],
-        ["npm", "run", "build"],
-        ["npm", "run", "build"],
-        ["node", "scripts/quality/js_coverage.mjs"],
+    assert observed[0] == [
+        sys.executable,
+        "scripts/quality/python_gate.py",
+        "--coverage",
     ]
+    assert observed[1] == [
+        "docker",
+        "build",
+        "--file",
+        "scripts/quality/node.Dockerfile",
+        "--tag",
+        pre_push.NODE_IMAGE,
+        ".",
+    ]
+    if failed_script == "build":
+        assert len(observed) == 2
+    else:
+        assert observed[2] == [
+            "docker",
+            "run",
+            "--rm",
+            "--mount",
+            f"type=bind,source={pre_push.ROOT},target=/source,readonly",
+            pre_push.NODE_IMAGE,
+            "sh",
+            "/source/scripts/quality/node_gate.sh",
+        ]
 
 
-def test_gate_reports_missing_npm(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gate_reports_missing_docker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pre_push.shutil, "which", lambda _: None)
     assert pre_push.main() == 1
 

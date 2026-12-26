@@ -37,9 +37,9 @@ O [plano de instalação com bases preparadas](prepared-database-installation-pl
 registra as fases futuras. Sua documentação não significa que as fases de
 ingestão, análise, empacotamento ou atualização já estejam implementadas.
 
-Pré-requisitos: Git, Python 3.13, uv e Docker com Compose v2. Para o frontend
-ou o site de downloads, use Node.js 24 e npm. Leia o [AGENTS.md](../AGENTS.md)
-e as regras do diretório alterado.
+Pré-requisitos: Git, Python 3.13, uv e Docker com Compose v2. O gate usa
+Node.js 26.15.1 em Docker. Leia o [AGENTS.md](../AGENTS.md) e as regras do
+diretório alterado.
 
 ```bash
 git clone https://github.com/gzucob/project-smaug.git
@@ -55,18 +55,15 @@ uv run uvicorn smaug.entrypoints.api:app --host 127.0.0.1 --port 8000
 Ajuste as conexões em `.env` conforme as portas do Compose de desenvolvimento.
 `smaug prepare` é o comando Python de preparação dos dados.
 
-Em outro terminal, para o frontend:
+Para executar o frontend em Docker, com a API em execução:
 
 ```bash
-cd frontend
-cp .env.example .env.local
-npm ci
-npm run dev
+docker compose -p project-smaug-local up -d --build frontend
 ```
 
-Acesse <http://localhost:3000>. A API deve continuar em execução em outro terminal.
-`frontend/.env.local` define a URL da API; o valor padrão é
-`NEXT_PUBLIC_API_BASE=http://localhost:8000`.
+Acesse <http://localhost:3000>. O Compose conecta o frontend à API pelo nome
+`backend` na rede Docker. Para executar o frontend diretamente no host, é
+necessário instalar Node.js e npm separadamente.
 
 As ferramentas de manutenção permitem investigação pontual:
 
@@ -118,15 +115,13 @@ uv run python scripts/render_setup_guide.py --check
 O teste de retenção PostgreSQL requer `SMAUG_TEST_POSTGRES_URI` apontando para
 um PostgreSQL de teste e cria um schema isolado. A verificação dos índices de
 ingestão usa `SMAUG_TEST_MONGO_URI` e cria um banco MongoDB isolado.
-Para alterações no frontend,
-execute também `npm test`, `npm run typecheck` e `npm run build` dentro de
-`frontend`.
+Para alterações no frontend, use o gate abaixo: ele executa os testes, a
+checagem de tipos e o build JavaScript em Docker.
 
-O gate de pre-push usa Docker, Node.js 24 com npm e uv. Após executar
-`npm ci` em `frontend`, `website` e `scripts/quality`, use o Chromium do
-Playwright para os testes de interação. Instale o navegador com
-`npx playwright install chromium` em `frontend`. No Windows, o gate também
-pode usar o Microsoft Edge já instalado. O gate roda uma vez por push com
+O gate de pre-push usa Docker e uv. Ele constrói a imagem
+`smaug-quality-node:26.15.1` com as dependências e o Chromium do Playwright e
+executa as verificações JavaScript em um container descartável; não precisa
+de Node ou npm no host. O gate roda uma vez por push com
 atualizações de referências e valida a árvore de trabalho atual, inclusive
 alterações ainda não commitadas. Para executá-lo manualmente:
 
@@ -162,26 +157,15 @@ da aplicação; o arquivo fica em `website/src/assets/` e sua licença em
 
 ### Executar localmente
 
-Com Node.js 24 instalado, a partir da raiz do repositório:
+Para executar o site em Docker, a partir da raiz do repositório:
 
 ```bash
-cd website
-npm ci
-npm run dev
+docker compose -p project-smaug-local up -d --build website
 ```
 
-Abra <http://localhost:5173/project-smaug/>. Para verificar e visualizar o build:
-
-```bash
-npm test
-npm run build
-npm run preview
-```
-
-A prévia fica em <http://localhost:4173/project-smaug/>. Por padrão, os downloads
-ficam desabilitados. Para preenchê-los com os arquivos da última release publicada,
-execute `npm run prepare:release` antes do build. Esse comando consulta o GitHub e
-atualiza `website/public/release.json`; ele exige o ZIP Compose, o arquivo do MongoDB, o manifesto e os checksums.
+Abra <http://localhost:5173/>. O gate de pre-push verifica os testes e o build
+do site em outro container. Por padrão, os downloads ficam desabilitados; o
+workflow de publicação prepara os metadados da release antes do build.
 
 ### Publicar no GitHub Pages
 

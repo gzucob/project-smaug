@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.select.outputs.mode == 'release'
         with:
-          node-version: '24'
+          node-version: '26.15.1'
           cache: npm
           cache-dependency-path: website/package-lock.json
       - uses: actions/configure-pages@v5

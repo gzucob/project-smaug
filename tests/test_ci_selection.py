@@ -29,7 +29,20 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         (["src/smaug/analysis/domain/calculator.py"], {"quality"}, False),
         (["src/smaug/analysis/infrastructure/sql_repository.py"], {"quality"}, False),
         (["pyproject.toml", "uv.lock"], {"quality"}, False),
-        (["scripts/quality/pre_push.py"], {"quality"}, False),
+        (["scripts/quality/pre_push.py"], {"quality", "node-quality"}, False),
+        (["scripts/quality/node.Dockerfile"], {"quality", "node-quality"}, False),
+        (
+            ["scripts/quality/node.Dockerfile.dockerignore"],
+            {"quality", "node-quality"},
+            False,
+        ),
+        (["scripts/quality/node_gate.sh"], {"quality", "node-quality"}, False),
+        (["scripts/quality/node_gate.test.mjs"], {"node-quality"}, False),
+        (["scripts/quality/js_coverage.mjs"], {"node-quality"}, False),
+        (["scripts/quality/package.json"], {"node-quality"}, False),
+        (["scripts/quality/package-lock.json"], {"node-quality"}, False),
+        (["frontend/package.json"], {"frontend", "node-quality"}, False),
+        (["website/package-lock.json"], {"website", "node-quality"}, False),
         (["frontend/src/components/TickerCard.tsx"], {"frontend"}, False),
         (["website/src/App.tsx"], {"website"}, False),
         (["scripts/installer/build_software.py"], {"quality"}, False),
@@ -163,6 +176,18 @@ def test_workflow_contracts_are_wired_into_the_required_lint_job() -> None:
     assert "pytest" in check["run"]
     assert "jq --version" in check["run"]
     assert "workflows" in jobs["regressions"]["needs"]
+
+
+def test_node_gate_is_run_and_required_when_selected() -> None:
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+    jobs = yaml.safe_load(path.read_text())["jobs"]
+    assert jobs["changes"]["outputs"]["node-quality"] == (
+        "${{ steps.detect.outputs.node-quality }}"
+    )
+    gate = jobs["node-quality"]
+    assert gate["if"] == "needs.changes.outputs.node-quality == 'true'"
+    assert any("node_gate.sh" in step.get("run", "") for step in gate["steps"])
+    assert "node-quality" in jobs["regressions"]["needs"]
 
 
 def test_release_requires_all_jobs_even_for_documentation() -> None:

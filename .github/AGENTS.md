@@ -65,11 +65,10 @@ temporary command cache such as `UV_CACHE_DIR=/tmp/project-smaug-uv-cache`.
 
 For front-end changes, also follow the gate in `frontend/AGENTS.md`.
 
-The local pre-push gate requires Docker, Node.js 24 with npm, and uv.
-Install dependencies with `npm ci` in `frontend`, `website`, and
-`scripts/quality`. Use Playwright Chromium for the browser regressions.
-Install it with `npx playwright install chromium` in `frontend`, or use the
-existing Microsoft Edge installation on Windows.
+The local pre-push gate requires Docker and uv. It builds the named
+`smaug-quality-node:26.15.1` image with npm dependencies and Playwright Chromium,
+and runs JavaScript checks in a disposable container. Node and npm are not
+required on the host.
 Run `uv run --frozen python scripts/quality/pre_push.py`
 to invoke the same gate manually. The hook runs once per push with outgoing
 updates and checks the current working tree, including local changes. Install

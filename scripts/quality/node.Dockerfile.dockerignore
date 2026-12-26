@@ -1,0 +1,11 @@
+**
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!website/
+!website/package.json
+!website/package-lock.json
+!scripts/
+!scripts/quality/
+!scripts/quality/package.json
+!scripts/quality/package-lock.json
