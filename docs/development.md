@@ -11,39 +11,15 @@ PostgreSQL para as análises. A versão `full` acrescenta o frontend Next.js.
 O MCP consulta a API nas duas versões.
 
 ```text
-smaug gui
-smaug installer --backend
-smaug installer --api-port 18000 --web-port 13000
-smaug --dir DIRETORIO installer
-smaug edition backend
-smaug edition full
-smaug logs api
-smaug logs preparation
-smaug backup
-smaug restore --backup DIRETORIO_DO_BACKUP
+docker compose -p smaug-compose -f .smaug/active.yaml ps
+docker compose -p smaug-compose -f .smaug/active.yaml logs api
+docker compose -p smaug-compose -f .smaug/active.yaml --profile full stop
 ```
 
-Portas são escolhidas na primeira instalação. Use `--dir` antes do comando
-para manter instalações independentes. Cada instalação tem seus próprios
-volumes; os bancos do checkout não são reutilizados. `restore` substitui os
-bancos da instalação selecionada pelo conteúdo do backup.
-
-O gerenciador preserva a configuração durante upgrades. Antes de alterar o
-schema PostgreSQL, ele para os escritores e cria um backup. Uma migração
-interrompida deixa o estado de recuperação salvo; `smaug upgrade` retoma a
-operação pendente. Uma preparação interrompida também pode ser retomada por
-`smaug installer`. O processo não apaga dados existentes para recomeçar.
-
-A preparação descobre os arquivos anuais nos índices públicos DFP, ITR e FRE
-da CVM. Cada conjunto é ingerido com seus próprios períodos e módulos; os
-endpoints B3 de eventos e listagem são consultados em uma etapa separada.
-Os leitores também buscam os arquivos FCA e COTAHIST necessários.
-O universo usa o contrato FCA configurado na versão do backend.
-
-Os checkpoints e o diagnóstico ficam no volume de cache. Os arquivos das
-fontes são preservados por identidade de conteúdo no volume de fontes.
-Uma atualização do código refaz a preparação; a ingestão existente compara a
-identidade dos arquivos e evita duplicar documentos já espelhados.
+Use esses comandos na pasta extraída. Para portas personalizadas, defina
+`API_PORT` e `WEB_PORT` antes da instalação inicial. Preserve os volumes e
+o diretório `.smaug`. Consulte o [guia de instalação](installation.md)
+para iniciar, retomar e atualizar o Smaug.
 
 ## Trabalhar no código
 
@@ -77,9 +53,7 @@ uv run uvicorn smaug.entrypoints.api:app --host 127.0.0.1 --port 8000
 ```
 
 Ajuste as conexões em `.env` conforme as portas do Compose de desenvolvimento.
-`smaug prepare` é o comando Python de preparação dos dados; o executável nativo
-`smaug` distribuído nas releases é o gerenciador da instalação Docker. Ele
-encaminha os comandos Python pelo subcomando `cli`.
+`smaug prepare` é o comando Python de preparação dos dados.
 
 Em outro terminal, para o frontend:
 
@@ -106,16 +80,15 @@ uv run smaug formulas
 uv run smaug formulas pe_basic --json
 ```
 
-As mesmas operações podem ser executadas em uma instalação Docker com
-`smaug cli`, por exemplo `smaug cli doctor --all`. Elas não são etapas manuais
-da instalação normal.
+Na pasta da instalação, execute os comandos da CLI com o serviço `cli`.
+Por exemplo, use `docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps cli doctor --all`.
 
-Depois de migrar uma instala��o que j� tem an�lises, execute
-`smaug cli publish-sections` para preencher dividendos e composi��o acion�ria a
+Depois de migrar uma instalação que já tem análises, execute
+`docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps cli publish-sections` para preencher dividendos e composição acionária a
 partir do espelho local. No checkout, use `uv run smaug publish-sections`.
-O comando pode ser executado novamente. Snapshots novos j� incluem essas se��es.
-O `sync-updates` publica altera��es de registros brutos e decis�es de valida��o
-que afetam as se��es.
+O comando pode ser executado novamente. Snapshots novos já incluem essas seções.
+O `sync-updates` publica alterações de registros brutos e decisões de validação
+que afetam as seções.
 
 A API documenta seus contratos em `/docs`. `/health` identifica o processo e o
 commit. `/ready` verifica a conexão com os dois bancos, confere a migração do
@@ -149,7 +122,7 @@ Para alterações no frontend,
 execute também `npm test`, `npm run typecheck` e `npm run build` dentro de
 `frontend`.
 
-O gate de pre-push usa Docker, Go, Node.js 24 com npm e uv. Após executar
+O gate de pre-push usa Docker, Node.js 24 com npm e uv. Após executar
 `npm ci` em `frontend`, `website` e `scripts/quality`, use o Chromium do
 Playwright para os testes de interação. Instale o navegador com
 `npx playwright install chromium` em `frontend`. No Windows, o gate também
@@ -167,117 +140,18 @@ cobertura por arquivo para localizar lacunas. O gate sobe e limpa bancos
 descartáveis. Com o gate verde, instale o hook versionado com
 `git config --local core.hooksPath .githooks`.
 
-## Desenvolver os instaladores
+## Distribuição com Docker Compose
 
-O gerenciador nativo usa Go 1.27.2 e a biblioteca padrão. Go só é necessário
-para compilar ou testar o gerenciador.
+O workflow manual **Build Compose ZIP for testing** usa um snapshot certificado
+e gera o artefato `installer-compose` em `develop`. Ele usa tags de teste
+para as imagens e preserva as releases e o Pages. A validação restaura
+o PostgreSQL no Linux AMD64 e ARM64 com a sincronização automática desativada.
+O [guia do pacote](compose-release.md) descreve o build e os testes.
 
-```bash
-cd installer
-go test ./...
-go vet ./...
-cd ..
-GITHUB_SHA=$(git rev-parse HEAD) bash scripts/installer/ci-regression.sh
-```
-
-O teste Docker cria bancos descartáveis, oferece arquivos sintéticos no formato
-CVM/B3 aos leitores reais e verifica ingestão, cálculo, API, frontend, MCP,
-upgrade, troca de versão, backup e restauração. Ele não depende de um dump,
-do banco do desenvolvedor ou da disponibilidade das fontes externas.
-
-Use smoke apenas para validação local e pontual durante o desenvolvimento,
-sem guardar relatórios ou outros artefatos da execução.
-
-O workflow de release publica as versões `backend` e `full` para amd64/arm64:
-
-- Windows: executáveis `.exe` com interface gráfica e sem janela de terminal.
-- macOS: aplicativos `.app` distribuídos em `.dmg`.
-- Ubuntu/Debian: pacotes `.deb` com entrada no menu de aplicativos.
-
-Os executáveis Linux também ficam disponíveis para automação.
-Para execução manual no Linux, marque o arquivo como executável e selecione
-explicitamente o comando desejado:
-
-```bash
-chmod +x smaug-installer-linux-amd64
-./smaug-installer-linux-amd64 installer
-```
-
-Sem argumentos, ou com `gui`, o executável abre a interface do gerenciador no
-navegador. O servidor temporário usa uma porta aleatória em `127.0.0.1`, uma
-sessão secreta, validação de origem e uma lista fechada de ações. A preparação
-continua se a aba for fechada; abra o mesmo gerenciador para acompanhar novamente.
-Os detalhes são gravados em `installer-ui.log` na pasta da instalação.
-
-| Sistema | Pasta padrão da instalação |
-|---|---|
-| Windows | `%APPDATA%\smaug` |
-| macOS | `~/Library/Application Support/smaug` |
-| Linux | `~/.config/smaug` (ou `$XDG_CONFIG_HOME/smaug`) |
-
-Os atalhos acompanham a versão instalada. Comandos explícitos como `installer`,
-`upgrade` e `mcp run` continuam operando sem abrir o navegador.
-
-As imagens Docker são fixadas por digest e precisam permitir pull anônimo.
-Os executáveis verificam o checksum do pacote interno antes de executá-lo.
-O CI verifica o gerenciador nos três sistemas e os containers em Linux
-amd64/arm64. Nas PRs, também gera e monta os `.dmg`, confere licença, arquitetura
-e checksums, e executa os launchers nativos macOS e Windows com `--help`.
-No Windows, verifica ainda abertura, arquivos da interface, sessão única e
-encerramento do gerenciador nas duas versões, com um navegador de teste.
-Os `.dmg` ficam disponíveis nos artefatos do CI para inspeção.
-
-Para preparar um release, [exporte ou reutilize a base homologada](snapshot-export.md).
-Compacte `manifest.json`,
-`mongo.archive.xz` e `postgres.dump` na raiz de um ZIP e disponibilize o arquivo
-por HTTPS. Execute **Stage a certified installer snapshot** em `develop` ou
-`main` com a URL e o SHA-256 do ZIP. Defina a variável do repositório
-`SMAUG_PREPARED_SNAPSHOT_RUN_ID` com o ID da execução bem-sucedida. O artefato
-de transferência fica disponível por 30 dias. A montagem dos pacotes valida
-o conteúdo e a compatibilidade do snapshot com o código do release.
-O empacotamento `.dmg` usa `hdiutil` no runner macOS; os pacotes
-`.deb` usam `dpkg-deb`, necessário no host de empacotamento. A preparação
-roda na conta do usuário, depois da instalação do pacote.
-
-### Gerar instaladores para teste
-
-Em **Actions → Build installers for testing → Run workflow**, selecione
-`develop`, informe o ID da execução de **Stage a certified installer snapshot**
-e escolha um alvo. O padrão é Windows amd64. Cada alvo inclui as edições
-Completo e Backend, com os checksums, na seção **Artifacts** por sete dias.
-O resumo registra o commit de `develop`, a revisão da base e as imagens Docker
-por digest. A mesma execução de preparação pode ser reutilizada enquanto seu
-artefato estiver disponível e compatível com o código.
-
-Confira o SHA-256 antes de rodar o instalador com Docker em um ambiente
-descartável. No Windows, use uma conta separada ou uma VM para isolar o atalho
-e o `PATH` da sua conta. A execução manual gera pacotes para teste no Actions.
-A publicação oficial continua pelo fluxo de promoção.
-
-Os guias de instalação e MCP, também distribuídos nos pacotes, têm uma única fonte:
-`src/smaug/shared/setup_guide.md`. Após editá-la, execute
-`uv run python scripts/render_setup_guide.py`.
-
-O pacote nativo inclui o dump certificado do PostgreSQL. Assim que a API
-serve os dados consolidados, o atualizador baixa `smaug-mongo.archive.xz`
-da release original do instalador, verifica tamanho e SHA-256 e restaura o
-MongoDB. Só depois sincroniza alterações CVM/B3 e publica novos resultados.
-Uma falha preserva a base SQL; na próxima tentativa, um download completo é
-reutilizado após a conferência do checksum.
-
-Para tentar novamente agora, use `smaug cli sync-updates --force`. Se o
-snapshot estiver indisponível, `smaug cli sync-updates --rebuild-mirror`
-seleciona a reconstrução pela CVM/B3 e retoma a partir dos arquivos já
-validados. Para reconstruir um espelho existente, use `smaug cli prepare`.
-
-Para medir a instalação Completa no Windows amd64, use o executável e seu
-checksum em uma conta descartável com Docker. `--update-timeout` requer acesso
-à release publicada e às fontes públicas e espera a primeira publicação que
-inclua insumos novos.
-
-```powershell
-uv run python scripts/installer/verify_prepared.py --package smaug-installer.exe --edition full --update-timeout 5400
-```
+A promoção completa usa o mesmo ZIP, o arquivo do MongoDB em separado,
+o manifesto de execução e os respectivos checksums. Para publicar somente
+software, use `Release scope: software` na promoção. Essa opção gera
+`smaug-runtime.json` sem snapshot e mantém o site e o instalador existentes.
 
 ## Site de downloads
 
@@ -307,7 +181,7 @@ npm run preview
 A prévia fica em <http://localhost:4173/project-smaug/>. Por padrão, os downloads
 ficam desabilitados. Para preenchê-los com os arquivos da última release publicada,
 execute `npm run prepare:release` antes do build. Esse comando consulta o GitHub e
-atualiza `website/public/release.json`; ele exige todos os instaladores e checksums.
+atualiza `website/public/release.json`; ele exige o ZIP Compose, o arquivo do MongoDB, o manifesto e os checksums.
 
 ### Publicar no GitHub Pages
 
@@ -322,7 +196,7 @@ atualiza `website/public/release.json`; ele exige todos os instaladores e checks
    execução atual. Use esse caminho na primeira promoção do fluxo novo.
 4. Aguarde `Main promotion` no PR e faça merge com um merge commit. No fluxo
    com publicação, `Main promotion` também exige as regressões completas e a
-   validação dos instaladores com o snapshot certificado indicado por
+   validação do ZIP Compose com o snapshot certificado indicado por
    `SMAUG_PREPARED_SNAPSHOT_RUN_ID`.
 5. Acompanhe **Publish validated release** no commit de merge. Em `no-release`,
    confira que a identificação do candidato passou e que os jobs de ativação e
