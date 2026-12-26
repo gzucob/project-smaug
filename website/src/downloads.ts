@@ -1,7 +1,6 @@
 export const repository = 'gzucob/project-smaug';
 export const githubURL = `https://github.com/${repository}`;
 export type Platform = 'windows' | 'macos' | 'linux';
-export type Architecture = 'amd64' | 'arm64';
 export type Edition = 'full' | 'backend';
 export type PublishedRelease = {
   version: string | null;
@@ -20,10 +19,13 @@ export function parsePublishedRelease(value: unknown): PublishedRelease | null {
   return { version: value.version, assets };
 }
 
-export function installerName(platform: Platform, architecture: Architecture, edition: Edition): string {
-  const prefix = edition === 'full' ? 'smaug-installer' : 'smaug-backend-installer';
-  if (platform === 'windows') return `${prefix}${architecture === 'arm64' ? '-arm64' : ''}.exe`;
-  return `${prefix}-${platform}-${architecture}.${platform === 'macos' ? 'dmg' : 'deb'}`;
+export function installerName(version: string): string {
+  return `smaug-compose-${version}.zip`;
+}
+
+export function launchCommand(platform: Platform, edition: Edition): string {
+  const script = { windows: '.\\install-windows.bat', macos: 'sh install-macos.command', linux: 'sh install-linux.sh' };
+  return `${script[platform]} ${edition}`;
 }
 
 export function detectPlatform(userAgent: string): Platform | '' {
@@ -36,6 +38,8 @@ export function detectPlatform(userAgent: string): Platform | '' {
 
 export function downloadURL(release: PublishedRelease | null, filename: string): string | null {
   if (!release?.version || !/^\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}$/.test(release.version)) return null;
+  const archive = installerName(release.version);
+  if (filename !== archive && filename !== archive + '.sha256') return null;
   const expected = `${githubURL}/releases/download/${release.version}/${filename}`;
   return release.assets[filename] === expected ? expected : null;
 }

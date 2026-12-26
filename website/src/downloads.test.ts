@@ -2,15 +2,8 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { detectPlatform, dockerURL, downloadURL, githubURL, installerName, parsePublishedRelease } from './downloads.ts';
 
-test('desktop downloads match the published installer names for both editions', () => {
-  for (const [platform, architecture, suffix] of [
-    ['windows', 'amd64', '.exe'], ['windows', 'arm64', '-arm64.exe'],
-    ['macos', 'amd64', '-macos-amd64.dmg'], ['macos', 'arm64', '-macos-arm64.dmg'],
-    ['linux', 'amd64', '-linux-amd64.deb'], ['linux', 'arm64', '-linux-arm64.deb'],
-  ] as const) {
-    assert.equal(installerName(platform, architecture, 'full'), `smaug-installer${suffix}`);
-    assert.equal(installerName(platform, architecture, 'backend'), `smaug-backend-installer${suffix}`);
-  }
+test('the universal ZIP is versioned and ignores system and edition', () => {
+  assert.equal(installerName('2026.10.18-aaaaaaaaaaaa'), 'smaug-compose-2026.10.18-aaaaaaaaaaaa.zip');
 });
 
 test('platform suggestion does not treat phones as desktop installers', () => {
@@ -31,7 +24,7 @@ test('Docker instructions match the current platform selection', () => {
 });
 
 test('downloads require the exact asset in the selected published release', () => {
-  const name = 'smaug-installer.exe';
+  const name = installerName('2026.10.18-aaaaaaaaaaaa');
   const version = '2026.10.18-aaaaaaaaaaaa';
   const url = `${githubURL}/releases/download/${version}/${name}`;
   assert.equal(downloadURL({ version, assets: { [name]: url } }, name), url);
@@ -39,6 +32,10 @@ test('downloads require the exact asset in the selected published release', () =
   assert.equal(downloadURL({ version, assets: { [name]: 'https://example.com/installer.exe' } }, name), null);
   assert.equal(downloadURL({ version: null, assets: {} }, name), null);
   assert.equal(downloadURL(null, name), null);
+  for (const other of ['smaug-runtime.json', 'smaug-mongo.archive.xz', installerName('2026.10.18-bbbbbbbbbbbb')]) {
+    const assets = { [other]: `${githubURL}/releases/download/${version}/${other}` };
+    assert.equal(downloadURL({ version, assets }, other), null);
+  }
 });
 
 test('unavailable or malformed release metadata cannot break the download page', () => {

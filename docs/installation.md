@@ -6,136 +6,58 @@
 
 ## Instalar o Smaug
 
-Os dois instaladores incluem a mesma base pública preparada. As duas versões
-oferecem bancos de dados, API e MCP:
-
-- **full**: inclui a interface web.
-- **backend**: funciona sem interface web.
-
-No [site de downloads](https://gzucob.github.io/project-smaug/), selecione a
-versão, o sistema e a arquitetura do computador. Se o site não estiver disponível,
-baixe os mesmos arquivos em [Releases](https://github.com/gzucob/project-smaug/releases/latest).
-
-<details>
-<summary>Nomes dos arquivos para download direto</summary>
-
-| Sistema | full | backend |
-|---|---|---|
-| Windows x64 | `smaug-installer.exe` | `smaug-backend-installer.exe` |
-| Windows ARM64 | `smaug-installer-arm64.exe` | `smaug-backend-installer-arm64.exe` |
-| Ubuntu/Debian x64 | `smaug-installer-linux-amd64.deb` | `smaug-backend-installer-linux-amd64.deb` |
-| Ubuntu/Debian ARM64 | `smaug-installer-linux-arm64.deb` | `smaug-backend-installer-linux-arm64.deb` |
-| macOS Intel | `smaug-installer-macos-amd64.dmg` | `smaug-backend-installer-macos-amd64.dmg` |
-| macOS Apple Silicon | `smaug-installer-macos-arm64.dmg` | `smaug-backend-installer-macos-arm64.dmg` |
-
-</details>
+O pacote `smaug-compose-VERSÃO.zip` atende Windows, macOS e Linux em AMD64 e ARM64.
+A edição **full** usa os mesmos dados da outra edição. Escolha `full`
+para incluir a interface web ou `backend` para usar somente a API e o MCP.
 
 ### Instalar o Docker Desktop
 
-Recomendamos o **Docker Desktop**: ele inclui Docker e Compose e oferece uma
-interface para iniciar e parar os containers, sem precisar usar o terminal.
+Instale o [Docker Desktop](https://docs.docker.com/desktop/setup/install/) e
+aguarde a inicialização. No Linux também é possível usar Docker Engine com o
+plugin Docker Compose. Confira com `docker compose version`.
 
-1. Baixe o Docker Desktop e siga o instalador do seu sistema:
-   [Windows](https://docs.docker.com/desktop/setup/install/windows-install/),
-   [macOS](https://docs.docker.com/desktop/setup/install/mac-install/) ou
-   [Linux](https://docs.docker.com/desktop/setup/install/linux/).
-2. No Windows, use o backend **WSL 2**, com containers Linux, e aceite a
-   ativação dos componentes solicitados pelo Docker Desktop. Reinicie o
-   computador se solicitado. Se o Docker informar que o WSL está ausente ou
-   desatualizado, siga a [configuração oficial do WSL](https://docs.docker.com/desktop/setup/install/windows-install/#wsl-verification-and-setup).
-3. Abra o Docker Desktop e aguarde o Docker Engine ficar em execução antes de
-   instalar ou iniciar o Smaug. Mantenha o Docker Desktop em execução durante o uso.
-
-Se optar pelo instalador Linux dentro do WSL, habilite sua distribuição em
-**Settings → Resources → WSL Integration** no Docker Desktop. Essa integração
-é separada do requisito de ter WSL 2; ela não é necessária para executar o
-instalador `.exe` do Smaug com dois cliques no Windows.
-
-Depois da instalação do Smaug, abra a aba **Containers** do Docker Desktop e
-localize o grupo `smaug-…`. Use **Start** para iniciar o grupo e **Stop** para
-pará-lo. Consulte o [guia da interface de containers](https://docs.docker.com/desktop/use-desktop/container/).
-
-Não é necessário instalar Python, Node, Go ou clonar o repositório.
-
-Abra o instalador baixado conforme o seu sistema. O gerenciador aparece no
-navegador e funciona somente no seu computador. Não é necessário digitar comandos.
+Baixe o ZIP no [site do Smaug](https://gzucob.github.io/project-smaug/).
+Confira o SHA-256, extraia todo o conteúdo e abra um terminal na pasta extraída.
+Guarde a pasta, inclusive o diretório oculto `.smaug`, para as próximas execuções.
 
 ### Linux e WSL
 
-No Ubuntu ou Debian com ambiente gráfico, abra o arquivo `.deb` no instalador
-de aplicativos do sistema e confirme a instalação. Depois, abra **Instalar Smaug**
-(ou **Instalar Smaug Backend**) no menu de aplicativos.
-
-Os pacotes `.deb` são destinados a Ubuntu/Debian. Em outros sistemas Linux,
-use os executáveis descritos na
-[referência técnica](https://github.com/gzucob/project-smaug/blob/main/docs/development.md).
-Se você usa WSL, prefira abrir o instalador `.exe` pelo Windows.
+Execute `sh install-linux.sh full`. Para atualizar o software, execute
+`sh update-linux.sh`. No WSL, habilite a integração com a distribuição Linux
+no Docker Desktop.
 
 ### macOS
 
-Abra o arquivo `.dmg` da arquitetura do seu Mac: `arm64` para Apple Silicon ou
-`amd64` para Intel. Arraste **Smaug Installer** (ou **Smaug Backend Installer**)
-para **Applications** e abra o aplicativo.
+Execute `sh install-macos.command full`. Para atualizar o software,
+execute `sh update-macos.command`.
 
 ### Windows
 
-Abra `smaug-installer.exe` com dois cliques. Para Windows ARM64, use
-`smaug-installer-arm64.exe`. O gerenciador abre automaticamente no navegador.
+No PowerShell, execute `.\install-windows.bat full`. Para atualizar o
+software, execute `.\update-windows.bat`.
 
-### Aguarde a preparação dos dados
+### Retomar instalação
 
-No gerenciador, escolha **Completo** ou **Backend** e clique em **Instalar o Smaug**.
+Repita o comando de instalação na mesma pasta para retomar uma instalação
+interrompida ou iniciar os serviços novamente. Preserve os volumes Docker.
+O projeto usa o nome `smaug-compose`. A interface fica em
+<http://localhost:3000> e a API em <http://localhost:8000> por padrão.
 
-O instalador carrega no PostgreSQL as análises, o histórico de preços, os
-dividendos e as posições acionárias já preparados. O Docker baixa
-automaticamente as imagens que faltarem. A interface mostra a atividade e os
-detalhes da instalação.
+### Atualização dos dados
 
-Assim que o aplicativo está pronto, a atualização em segundo plano baixa,
-valida e restaura o snapshot do MongoDB correspondente à base instalada.
-Você pode usar os dados incluídos durante essa operação. Depois da restauração,
-o Smaug busca apenas as novidades da CVM e da B3. Se houver uma falha, o
-atualizador tenta novamente e os dados já publicados continuam disponíveis.
+O Smaug fica disponível após restaurar e validar o PostgreSQL. Em segundo plano,
+o Smaug baixa o arquivo do MongoDB na primeira sincronização, restaura os dados
+brutos e consulta CVM e B3, inclusive COTAHIST. As análises anteriores continuam
+disponíveis até a publicação dos novos resultados. Acompanhe pelo terminal com
+`docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch`.
 
-Se a importação for interrompida, reabra o instalador original e clique em
-**Retomar instalação**. O instalador recupera o projeto criado para essa
-instalação e refaz a carga parcial quando necessário.
+### Atualização do software
 
-Ao concluir, clique em **Abrir o Smaug** na versão completa ou **Abrir a API**
-na versão backend. Os endereços padrão são <http://localhost:3000> para a
-aplicação e <http://localhost:8000/docs> para a API. Somente a
-própria máquina acessa essas portas.
-
-### Usar a instalação
-
-Depois da instalação, abra **Smaug** pelo menu Iniciar no Windows, pelo menu de
-aplicativos no Linux ou por `~/Applications/Smaug.app` no macOS.
-Use **Iniciar**, **Parar** e **Abrir o Smaug** (ou **Abrir a API**) na interface.
-O botão **Fechar gerenciador** encerra apenas essa janela de controle; os serviços
-continuam como estavam. Mantenha o Docker Desktop em execução durante o uso.
-
-Se fechar a aba durante a preparação, abra o mesmo atalho para acompanhar a
-operação. Os detalhes ficam em **Ver detalhes da operação** e no arquivo
-`installer-ui.log` da instalação.
-
-Para automação, o comando `smaug` fica disponível em um novo terminal:
-`smaug gui`, `smaug start`, `smaug stop` e `smaug check`. O instalador original
-também aceita `installer` para retomar a importação pelo terminal.
-
-### Atualizar
-
-Abra o Smaug pelo atalho e clique em **Atualizar o Smaug**. A interface avisa
-quando encontrar uma versão disponível. A atualização começa quando você clica
-no botão. Para automação, o mesmo fluxo está disponível pelo terminal:
-
-```text
-smaug upgrade
-```
-
-A atualização busca a versão publicada e inicia os serviços com os bancos,
-a carteira e a configuração da instalação existente.
-
-Backup, restauração e portas personalizadas ficam na
-[referência técnica](https://github.com/gzucob/project-smaug/blob/main/docs/development.md).
+Na primeira instalação, o Smaug procura a versão estável compatível mais recente.
+Se a consulta estiver indisponível, usa a versão local validada. Depois, execute
+o script de atualização do seu sistema e confirme a versão no terminal.
+Quando há mudanças na base, o Smaug cria uma cópia temporária, aplica as migrações
+em sequência e recalcula os indicadores afetados. Se houver interrupção, repita
+o comando de atualização e mantenha os volumes para permitir a recuperação.
 
 <!-- END SMAUG SETUP GUIDE -->

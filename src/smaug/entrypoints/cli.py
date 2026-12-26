@@ -903,7 +903,7 @@ def prepare(
         result = _guarded(_run_prepare(state_file))
     except (SmaugError, httpx.HTTPError, OSError, ValueError) as exc:
         typer.echo(
-            f"Preparação interrompida: {exc}. Execute smaug installer para retomar.",
+            f"Preparação interrompida: {exc}. Repita o comando de preparação.",
             err=True,
         )
         raise typer.Exit(code=1) from exc
@@ -914,7 +914,7 @@ def prepare(
         for handler, level in console_levels:
             handler.setLevel(level)
     if result:
-        typer.echo("Detalhes: smaug logs preparation", err=True)
+        typer.echo(f"Detalhes em {diagnostics}", err=True)
     raise typer.Exit(code=result)
 
 

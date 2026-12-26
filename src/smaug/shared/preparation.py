@@ -55,7 +55,7 @@ async def prepare_data(
             with operation_log.open("a") as log, redirect_stdout(log):
                 result = await _execute_step(step, progress, progress_interval)
         if result:
-            progress("Preparação interrompida. Execute smaug installer para retomar.")
+            progress("Preparação interrompida. Repita o comando de preparação.")
             return result
         completed.append(step.key)
         state_file.parent.mkdir(parents=True, exist_ok=True)

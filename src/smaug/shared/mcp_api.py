@@ -167,15 +167,14 @@ class McpApiReader:
             "ready": "API is ready. Query persisted data with the data tools.",
             "ready_empty": (
                 "API is ready with no analysis data. Follow get_setup_guide "
-                "to resume automatic preparation with smaug installer."
+                "to resume installation with the Compose install script."
             ),
             "migration_required": (
-                "Inspect smaug check and logs api; use smaug upgrade "
-                "to apply the release migrations."
+                "Run the Compose update script to apply the release migrations."
             ),
         }.get(
             str(status),
-            "Check MCP_API_BASE_URL, smaugctl status/check and smaugctl logs api. "
+            "Check MCP_API_BASE_URL and the Compose API logs. "
             "Use get_setup_guide for start and recovery instructions.",
         )
         return result

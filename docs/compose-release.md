@@ -1,6 +1,6 @@
-# Experimental Compose release package
+# Compose release package
 
-The existing downloads remain available during validation. Installation requires
+Installation requires
 Docker Engine with Compose v2 or later. Docker Desktop with WSL2 is the Windows
 reference. The installed machine does not need Git, Python, Go, Node, or Buildx.
 
@@ -73,7 +73,7 @@ show their name only.
 In either edition, run the following from the extracted ZIP directory:
 
 ```sh
-docker compose --project-name smaug-compose -f compose.yaml run --rm --no-deps cli refresh-status --watch
+docker compose --project-name smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch
 ```
 
 Omit `--watch` for one reading or add `--json` for the same fields as

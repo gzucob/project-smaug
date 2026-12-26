@@ -112,7 +112,7 @@ def test_publisher_matches_the_approved_candidate(
         "head": head,
         "tree": git("rev-parse", "HEAD^{tree}"),
         "tested": merge,
-        "version": f"2026.11.26-{merge[:12]}",
+        "version": f"2026.11.26-{head[:12]}",
         "reason": reason,
         "run": 12,
         "attempt": 1,

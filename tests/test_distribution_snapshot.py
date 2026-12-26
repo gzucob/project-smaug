@@ -7,10 +7,7 @@ import importlib.util
 import io
 import json
 import lzma
-import runpy
-import struct
 import sys
-import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +58,7 @@ def make_snapshot(directory: Path) -> Any:
         validation={"restore_verified": True},
         payloads=payloads,
         native_size_budget_bytes=payloads[1].size_bytes
-        + snapshot.NATIVE_OVERHEAD_BYTES,
+        + snapshot.PACKAGE_OVERHEAD_BYTES,
     )
     (directory / "manifest.json").write_text(manifest.model_dump_json())
     return expected
@@ -139,14 +136,14 @@ def test_runtime_rechecks_pinned_certification_without_opening_dumps(
         verify()
 
 
-def test_native_transfer_requires_the_certified_manifest_and_only_postgres(
+def test_postgres_transfer_requires_the_certified_manifest_and_only_postgres(
     tmp_path: Path,
 ) -> None:
     expected = make_snapshot(tmp_path)
     manifest = tmp_path / "manifest.json"
     mongo = tmp_path / "mongo.archive.xz"
     dump = tmp_path / "postgres.dump"
-    verify = snapshot.verify_native_payload
+    verify = snapshot.verify_postgres_payload
     mongo.unlink()
     with pytest.raises(ValueError, match="restore verification"):
         verify(tmp_path, expected, snapshot.digest_file(manifest))
@@ -181,34 +178,6 @@ def test_native_transfer_requires_the_certified_manifest_and_only_postgres(
     dump.unlink()
     with pytest.raises(ValueError, match="Unexpected files"):
         verify(tmp_path, expected, digest)
-
-
-def test_native_package_keeps_the_launcher_and_zip_offsets(tmp_path: Path) -> None:
-    source, bundle = tmp_path / "snapshot", tmp_path / "runtime"
-    source.mkdir()
-    bundle.mkdir()
-    make_snapshot(source)
-    (bundle / "manifest.json").write_bytes(b"release manifest")
-    launcher = tmp_path / "native"
-    prefix = b"native launcher prefix"
-    launcher.write_bytes(prefix)
-    tooling = runpy.run_path("scripts/installer/build_release.py")
-    tooling["pack_payload"](launcher, bundle, source)
-    footer = tooling["PREPARED_FOOTER"]
-    with launcher.open("rb") as stream:
-        assert stream.read(len(prefix)) == prefix
-        stream.seek(-len(footer) - 22, 2)
-        end = stream.read(22)
-        assert end.startswith(b"PK\x05\x06")
-        assert stream.read() == footer
-        directory_offset = struct.unpack_from("<I", end, 16)[0]
-        stream.seek(directory_offset)
-        assert stream.read(4) == b"PK\x01\x02"
-    with zipfile.ZipFile(launcher) as archive:
-        assert archive.testzip() is None
-        assert "mongo.archive.xz" not in archive.namelist()
-        assert archive.getinfo("postgres.dump").compress_type == zipfile.ZIP_STORED
-        assert archive.read("postgres.dump") == (source / "postgres.dump").read_bytes()
 
 
 @pytest.mark.parametrize(
@@ -400,7 +369,7 @@ def test_runtime_fingerprint_binds_schema_and_taxonomy_but_ignores_cache(
     assert snapshot.code_digest(tmp_path) != baseline
 
 
-def test_native_budget_must_be_strictly_below_channel_limit(
+def test_package_budget_must_be_strictly_below_channel_limit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

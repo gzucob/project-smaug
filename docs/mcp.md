@@ -4,26 +4,26 @@
 
 <!-- BEGIN SMAUG SETUP GUIDE -->
 
-O MCP está disponível nas duas instalações: **full** e **backend**. Ele consulta
-diretamente a API e funciona com ou sem o frontend. Permite consultar análises,
-histórico de preços, proventos e composição acionária já persistidos no Smaug.
+O MCP consulta a API local nas duas edições. Inicie os serviços do Smaug
+e configure um servidor de transporte stdio no seu cliente. Use `docker`
+como executável e substitua o caminho abaixo pelo caminho absoluto do arquivo
+`.smaug/active.yaml` da instalação. No Windows use barras normais no JSON,
+por exemplo `C:/Smaug/.smaug/active.yaml`.
 
-Mantenha o Docker Desktop e os serviços do Smaug em execução. No gerenciador,
-clique em **Iniciar** se necessário e use **Conectar ao Codex** ou
-**Conectar ao Claude Desktop**. Reinicie o cliente após conectar.
-
-O registro automático do Codex requer o Codex CLI instalado no computador.
-Para Claude Desktop, instale o aplicativo; o registro automático está disponível
-no Windows e no macOS.
-
-Para automação, registre no Codex pelo terminal:
-
-```text
-smaug mcp register --client codex
+```json
+{
+  "mcpServers": {
+    "smaug": {
+      "command": "docker",
+      "args": ["compose", "-p", "smaug-compose", "-f", "/caminho/Smaug/.smaug/active.yaml", "run", "--rm", "--no-deps", "-T", "mcp"]
+    }
+  }
+}
 ```
 
-Para Claude Desktop, use `smaug mcp register --client claude`. Para obter a
-configuração manual, use `smaug mcp config --client codex` ou `--client claude`.
+Para testar na pasta da instalação, execute
+`docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps -T mcp`.
+O processo aguarda mensagens do cliente pela entrada padrão.
 
 ### Ferramentas disponíveis
 
@@ -39,7 +39,7 @@ configuração manual, use `smaug mcp config --client codex` ou `--client claude
 | `get_shareholding_position` | Consultar a composição acionária |
 
 O MCP é de consulta: não instala, atualiza, ingere dados ou altera os bancos.
-Para iniciar os serviços, use **Iniciar** no gerenciador ou `smaug start` no terminal.
+Para iniciar os serviços, repita o comando de instalação na mesma pasta.
 
 Exemplos de pedidos no cliente: “Consulte a análise de PETR4” e
 “Mostre o histórico de proventos de BBAS3”.

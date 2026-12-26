@@ -8,33 +8,28 @@ acionária em uma base local.
 
 ## Instalar
 
-1. Instale o [Docker Desktop](docs/installation.md#instalar-o-docker-desktop)
-   e mantenha-o em execução.
-2. Baixe o instalador do seu sistema no
-   [site de downloads](https://gzucob.github.io/project-smaug/).
-   O [guia de instalação](docs/installation.md) explica qual arquivo abrir.
-3. Na interface, escolha **Completo** ou **Backend** e clique em **Instalar o Smaug**.
-   Aguarde a preparação dos dados e clique em **Abrir o Smaug** ou **Abrir a API**.
+O Smaug usa Docker Compose. Quando o pacote estiver publicado no
+[site de downloads](https://gzucob.github.io/project-smaug/), extraia o ZIP,
+inicie o Docker e siga o [guia de instalação](docs/installation.md).
+O mesmo arquivo atende Windows, macOS e Linux.
 
 | Versão | Inclui |
 |---|---|
 | **Completo** (`full`) | Interface web, API, MCP e bancos de dados |
 | **Backend** (`backend`) | API, MCP e bancos de dados, sem interface web |
 
-As duas versões preparam os mesmos dados diretamente da CVM e da B3, sem escolher
-ticker, ano ou documento. A instalação e o uso diário funcionam por cliques;
-não é necessário instalar ferramentas de programação ou clonar o repositório.
+A aplicação lê os dados do PostgreSQL assim que a instalação termina.
+O MongoDB e a sincronização com CVM e B3 são preparados em segundo plano.
 
 ## Usar e atualizar
 
-Abra **Smaug** pelo atalho do sistema para iniciar/parar os serviços, abrir a
-aplicação ou clicar em **Atualizar o Smaug**. Os dados ficam no seu computador.
+Guarde a pasta extraída. Repita o comando de instalação para iniciar os
+serviços e use o script de atualização do seu sistema para confirmar novas versões.
 
 ## MCP
 
-O MCP funciona nas duas versões, com ou sem o frontend. No gerenciador, use
-**Conectar ao Codex** ou **Conectar ao Claude Desktop** e siga o
-[guia do MCP](docs/mcp.md) para os requisitos e as consultas disponíveis.
+O [guia do MCP](docs/mcp.md) explica como conectar o cliente ao serviço
+Compose nas duas edições.
 
 ## Desenvolvimento
 

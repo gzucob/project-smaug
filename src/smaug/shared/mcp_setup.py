@@ -10,7 +10,7 @@ type SetupEdition = Literal["backend", "full"]
 SETUP_GUIDE_URI = "smaug://setup"
 SETUP_GUIDE_HINT = (
     "Use get_service_status to inspect the API and get_setup_guide "
-    "(or smaug://setup) for installation, smaug start/check and "
+    "(or smaug://setup) for installation, Docker Compose and "
     "MCP_API_BASE_URL instructions."
 )
 README_START = "<!-- BEGIN SMAUG SETUP GUIDE -->"
@@ -31,15 +31,8 @@ def render_setup_guide(
         for name, text in sections.items()
         if name not in {"linux", "macos", "windows"} or platform in {"all", name}
     )
-    return (
-        _select_platform("\n\n".join(selected), platform)
-        .replace("@@EDITION@@", edition)
-        .replace(
-            "@@INSTALLER@@",
-            "smaug-installer" if edition == "full" else "smaug-backend-installer",
-        )
-        + "\n"
-    )
+    text = _select_platform("\n\n".join(selected), platform)
+    return text.replace("@@EDITION@@", edition) + "\n"
 
 
 def _guide_sections() -> dict[str, str]:

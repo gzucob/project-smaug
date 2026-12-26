@@ -1,4 +1,4 @@
-name: Build installers for testing
+name: Build Compose ZIP for testing
 
 on:
   workflow_dispatch:
@@ -7,18 +7,6 @@ on:
         description: Run ID of Stage a certified installer snapshot
         type: string
         required: true
-      target:
-        description: Platform and architecture (both editions)
-        type: choice
-        default: windows-amd64
-        options:
-          - windows-amd64
-          - windows-arm64
-          - linux-amd64
-          - linux-arm64
-          - macos-amd64
-          - macos-arm64
-          - all
 
 permissions:
   contents: read
@@ -33,5 +21,4 @@ jobs:
     uses: ./.github/workflows/release-candidate.yml
     with:
       snapshot_run_id: ${{ inputs.snapshot_run_id }}
-      target: ${{ inputs.target }}
       test_only: true

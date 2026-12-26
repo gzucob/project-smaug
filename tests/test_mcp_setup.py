@@ -50,9 +50,10 @@ async def test_setup_tool_and_resources_work_without_http(
             ("windows", "### Windows"),
         ):
             assert (heading in guide) == (platform in ("all", name))
-        assert "smaug upgrade" in guide
+        assert "update-" in guide
         assert "Retomar instalação" in guide
-        assert "smaug mcp register --client codex" in guide
+        assert "docker compose -p smaug-compose" in guide
+        assert ".smaug/active.yaml" in guide
         assert "cli ingest" not in guide
         assert "smaug-mcp-VERSAO" not in guide
         resource = await client.read_resource(content["resource_uri"])
