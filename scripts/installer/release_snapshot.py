@@ -17,24 +17,31 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def snapshot_contract(directory: Path) -> dict[str, str | int]:
-    """Verify both payloads before including PostgreSQL in the ZIP."""
+def snapshot_contract(
+    directory: Path, *, verified_manifest_sha256: str | None = None
+) -> dict[str, str | int]:
+    """Reuse a trusted same-job verification or check both payloads locally."""
+    manifest = directory / "manifest.json"
+    if verified_manifest_sha256 is None:
+        digest = sha256(manifest)
+        args = ["verify", str(directory)]
+    else:
+        digest = verified_manifest_sha256
+        args = ["verify-manifest", str(directory), "--manifest-sha256", digest]
     subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts/distribution_snapshot.py"),
-            "verify",
-            str(directory),
-        ],
+        [sys.executable, str(ROOT / "scripts/distribution_snapshot.py"), *args],
         cwd=ROOT,
         check=True,
     )
-    return _manifest_contract(directory / "manifest.json")
+    return _manifest_contract(manifest, digest)
 
 
-def _manifest_contract(manifest: Path) -> dict[str, str | int]:
-    digest = sha256(manifest)
-    metadata = json.loads(manifest.read_text())
+def _manifest_contract(manifest: Path, expected: str) -> dict[str, str | int]:
+    data = manifest.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected:
+        raise ValueError("Snapshot manifest changed during verification")
+    metadata = json.loads(data)
     images = metadata["validation"]["database_images"]
     for database in ("mongo", "postgres"):
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", images[database]):

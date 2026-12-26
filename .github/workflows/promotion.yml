@@ -109,6 +109,8 @@ jobs:
             digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/$component.json")
             echo "${component^^}=$image@$digest" >> "$GITHUB_ENV"
           done
+      - name: End registry authentication after pushing images
+        run: docker logout ghcr.io
       - name: Verify software without installer files
         id: asset
         run: |

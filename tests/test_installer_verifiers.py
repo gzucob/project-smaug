@@ -97,3 +97,55 @@ python3() { echo "invocation $*"; }
     assert "-t smaug-backend:ci" in commands[0]
     assert calls == ["invocation scripts/installer/installation_regression.py"]
     assert "Installation regression took" in summary.read_text()
+
+
+def test_candidate_reuses_verification_and_installs_anonymously() -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
+    steps = jobs["build"]["steps"]
+    by_id = {s["id"]: s for s in steps if "id" in s}
+    assert "distribution_snapshot.py verify " in by_id["snapshot"]["run"]
+    runtime = by_id["runtime"]
+    assert (
+        runtime["env"]["VERIFIED_MANIFEST"]
+        == "${{ steps.snapshot.outputs.manifest_sha256 }}"
+    )
+    assert '--verified-manifest-sha256 "$VERIFIED_MANIFEST"' in runtime["run"]
+    assert steps.index(by_id["snapshot"]) < steps.index(by_id["backend"])
+
+    verify = jobs["verify"]
+    assert "packages" not in verify["permissions"]
+    assert "login-action" not in str(verify)
+    assert "github.token" not in str(verify)
+    assert "secrets." not in str(verify)
+    script = verify["steps"][-1]["run"]
+    assert "cliPluginsExtraDirs" in script
+    assert script.index("export DOCKER_CONFIG") < script.index("pull --policy always")
+    assert script.index("pull --policy always") < script.index("sh install-linux.sh")
+    assert 'if [[ "$EDITION" == full ]]; then services+=(frontend)' in script
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "builder"),
+    [
+        ("release-candidate.yml", "build", "scripts.installer.build_compose_release"),
+        ("promotion.yml", "software", "scripts.installer.build_software"),
+    ],
+)
+def test_registry_login_ends_before_packaging(
+    workflow: str, job: str, builder: str
+) -> None:
+    steps = yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][job]["steps"]
+    (login,) = [
+        i for i, step in enumerate(steps) if "login-action" in step.get("uses", "")
+    ]
+    (logout,) = [
+        i for i, step in enumerate(steps) if step.get("run") == "docker logout ghcr.io"
+    ]
+    (package,) = [i for i, step in enumerate(steps) if builder in step.get("run", "")]
+    pushes = [
+        i
+        for i, step in enumerate(steps)
+        if step.get("with", {}).get("push") or "--push" in step.get("run", "")
+    ]
+    assert login < min(pushes)
+    assert max(pushes) < logout < package
