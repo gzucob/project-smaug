@@ -66,6 +66,54 @@ func snapshotFixture(t *testing.T, m *Manager, s State) Pending {
 	return Pending{Target: s, Import: &InitialImport{Config: m.Config, Revision: compat.DataRevision}}
 }
 
+func TestApprovedSnapshotPreservesProducerAcrossRuntimeChanges(t *testing.T) {
+	source, _ := managerFixture(t)
+	snapshotFixture(t, source, source.State)
+	release, err := source.manifest(source.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta snapshotMetadata
+	if err := readJSON(source.file("snapshot-import", snapshotManifest), &meta); err != nil {
+		t.Fatal(err)
+	}
+	release.Snapshot.CodeSHA256 = strings.Repeat("f", 64)
+	check := func() error {
+		data, err := json.MarshalIndent(meta, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		release.Snapshot.ManifestSHA256 = hex.EncodeToString(sum[:])
+		_, err = readSnapshotMetadata(data, release)
+		return err
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	meta.Format = 2
+	if check() == nil {
+		t.Fatal("accepted missing approval")
+	}
+	approval := snapshotApproval{Status: "approved", Revision: meta.Revision,
+		Compatibility: meta.Compatibility, ApprovedAt: "2026-12-25T10:00:00Z",
+		DatabaseImages: meta.Validation.DatabaseImages}
+	data, err := json.Marshal(approval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.Validation.Approval = data
+	sum := sha256.Sum256(data)
+	meta.Validation.ApprovalSHA256 = hex.EncodeToString(sum[:])
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	meta.Validation.ApprovalSHA256 = strings.Repeat("0", 64)
+	if check() == nil {
+		t.Fatal("accepted changed approval")
+	}
+}
+
 func TestEmbeddedArchiveReadsOnlyVerifiedEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "native")
 	file, err := os.Create(path)

@@ -80,11 +80,13 @@ def mutate_manifest(directory: Path, field: str, value: object) -> None:
     path.write_text(json.dumps(data))
 
 
-def test_release_commit_may_change_only_when_runtime_content_is_identical(
+def test_legacy_snapshot_keeps_provenance_across_runtime_changes(
     tmp_path: Path,
 ) -> None:
     expected = make_snapshot(tmp_path)
-    released = expected.model_copy(update={"code_commit": "f" * 40})
+    released = expected.model_copy(
+        update={"code_commit": "f" * 40, "code_sha256": "e" * 64}
+    )
     assert snapshot.verify_payloads(tmp_path, released).coverage["facts"] == 1
 
 
@@ -212,7 +214,6 @@ def test_native_package_keeps_the_launcher_and_zip_offsets(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("code_sha256", "e" * 64),
         ("alembic_revision", "0045"),
         ("calculation_contract", "changed_formula"),
         ("source_parser", "future-parser"),
@@ -254,7 +255,7 @@ def test_rejects_symlink_payload(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("format_version", 2),
+        ("format_version", 3),
         ("data_revision", "0" * 64),
         ("native_size_budget_bytes", 2 * 1024**3),
     ],
@@ -532,3 +533,11 @@ def test_snapshot_directory_cannot_smuggle_other_data(tmp_path: Path) -> None:
     (tmp_path / "personal-portfolio.csv").write_text("private user data")
     with pytest.raises(ValueError, match="Unexpected files"):
         snapshot.verify_payloads(tmp_path, expected)
+
+
+def test_approval_cannot_be_replaced_by_legacy_flags(tmp_path: Path) -> None:
+    expected = make_snapshot(tmp_path)
+    mutate_manifest(tmp_path, "format_version", 2)
+    manifest = snapshot.verify_payloads(tmp_path, expected)
+    with pytest.raises(ValueError, match="Approval"):
+        snapshot.require_validated(manifest)

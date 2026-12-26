@@ -90,6 +90,8 @@ def _validate_release(package_dir: Path, code_digest_path: Path) -> ValidatedRel
     code_digest = code_digest_path.read_text(encoding="utf-8").strip()
     if not re.fullmatch(r"[a-f0-9]{64}", code_digest):
         raise ValueError("Invalid runtime code digest")
+    if contract["code_sha256"] != code_digest:
+        raise ValueError("Release is incompatible with the backend image")
     revision = ScriptDirectory.from_config(
         Config("/app/alembic.ini")
     ).get_current_head()

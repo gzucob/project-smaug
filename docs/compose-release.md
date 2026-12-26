@@ -6,7 +6,7 @@ reference. The installed machine does not need Git, Python, Go, Node, or Buildx.
 
 ## Build a candidate
 
-Use a checkout with the same line endings as certification (LF in CI). The
+Build the runtime image and release from identical sources (LF in CI). The
 verifier hashes the runtime files byte for byte. Building requires Buildx for
 registry inspection. Supply the full certified snapshot directory and the
 published multi-platform backend and frontend image references, pinned by
@@ -25,7 +25,8 @@ uv run --frozen python -m scripts.installer.build_compose_release \
   --frontend registry.example/frontend@sha256:REPLACE_WITH_REAL_INDEX_DIGEST
 ```
 
-The snapshot must have been certified for the same checkout. The separate paired
+Compatible approved snapshots retain their original producer digest and may be
+reused across releases. See [export instructions](snapshot-export.md). The separate paired
 Mongo archive must be published as `smaug-mongo.archive.xz` before automatic mirror
 synchronization can finish. By default it is fetched from the candidate release.
 Pass `--mongo-release VERSION` when that certified archive already exists under

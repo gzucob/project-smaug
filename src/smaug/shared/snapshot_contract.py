@@ -6,10 +6,11 @@ import hashlib
 import json
 import lzma
 import shutil
+from datetime import datetime
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PAYLOAD_NAMES = ("mongo.archive.xz", "postgres.dump")
 RELEASE_ASSET_LIMIT = 2 * 1024**3
@@ -34,6 +35,32 @@ class Compatibility(StrictModel):
     source_parser: str = "source-inputs-v1"
     mongo_major: int = 8
     postgres_major: int = 17
+
+
+class Approval(StrictModel):
+    """Upstream approval pinned independently of the exported files."""
+
+    status: Literal["approved"]
+    data_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    compatibility: Compatibility
+    approved_at: str = Field(min_length=1)
+    database_images: dict[str, Annotated[str, Field(pattern=r"^sha256:[a-f0-9]{64}$")]]
+
+    @model_validator(mode="after")
+    def validate_approval(self) -> Approval:
+        """Require both pinned database images and an unambiguous approval time."""
+        if set(self.database_images) != {"mongo", "postgres"}:
+            raise ValueError("Missing approved database images")
+        if datetime.fromisoformat(self.approved_at).tzinfo is None:
+            raise ValueError("Approval timestamp requires a timezone")
+        return self
+
+
+def check_compatibility(actual: Compatibility, expected: Compatibility) -> None:
+    """Application identity belongs to the release, not the data contract."""
+    provenance = {"code_commit", "code_sha256"}
+    if actual.model_dump(exclude=provenance) != expected.model_dump(exclude=provenance):
+        raise ValueError("Snapshot is incompatible with this runtime/schema/contract")
 
 
 class Manifest(StrictModel):
@@ -118,12 +145,9 @@ def read_manifest(
     ):
         raise ValueError("Manifest differs from the certified snapshot")
     manifest = Manifest.model_validate_json(data)
-    if manifest.format_version != 1:
+    if manifest.format_version not in (1, 2):
         raise ValueError("Unsupported snapshot format")
-    # A squash/release commit may change the Git ID without changing runtime code.
-    actual = manifest.compatibility.model_dump(exclude={"code_commit"})
-    if actual != expected.model_dump(exclude={"code_commit"}):
-        raise ValueError("Snapshot is incompatible with this runtime/schema/contract")
+    check_compatibility(manifest.compatibility, expected)
     if [payload.name for payload in manifest.payloads] != list(PAYLOAD_NAMES):
         raise ValueError("Unexpected snapshot payload names")
     budget = manifest.payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES
@@ -151,6 +175,28 @@ def check_payload(directory: Path, payload: Payload) -> Path:
 
 
 def require_validated(manifest: Manifest) -> None:
+    if manifest.format_version == 2:
+        evidence = manifest.validation
+        approved = Approval.model_validate(evidence.get("approval"))
+        digest = hashlib.sha256(approved.model_dump_json().encode()).hexdigest()
+        if (
+            set(evidence) != {"approval", "approval_sha256", "database_images"}
+            or digest != evidence["approval_sha256"]
+            or approved.data_revision != manifest.data_revision
+            or approved.compatibility != manifest.compatibility
+            or approved.database_images != evidence["database_images"]
+            or not manifest.source_dates
+            or not manifest.source_archives
+            or not manifest.sql_hashes
+            or not manifest.mongo_hashes
+            or set(manifest.coverage)
+            != manifest.sql_hashes.keys() | manifest.mongo_hashes.keys()
+            or min(manifest.coverage.values()) <= 0
+        ):
+            raise ValueError("Snapshot approval mismatch")
+        return
+    if manifest.format_version != 1:
+        raise ValueError("Unsupported snapshot format")
     for key in (
         "restore_verified",
         "restored_offline_recomputation_equivalent",

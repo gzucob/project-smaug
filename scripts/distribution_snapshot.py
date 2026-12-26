@@ -1,10 +1,7 @@
-"""Build and verify public logical snapshots in disposable, offline Docker databases.
+"""Export approved snapshots or explicitly run offline qualification.
 
-Requires Docker, the repository's uv environment and a frozen CVM/B3 Mongo mirror
-or a previously certified snapshot.
-Never reads a source PostgreSQL database or copies a personal database wholesale.
-Only the explicitly named source Mongo container is briefly write-locked; all
-other mutations affect containers created by this process. Dumps stay outside Git.
+Export reads an approved pair under temporary write locks.
+Only the separate qualification commands build or restore databases.
 """
 
 from __future__ import annotations
@@ -18,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -34,23 +32,26 @@ from smaug.analysis.domain.indicators import CALCULATION_CONTRACT_VERSION
 from smaug.shared.snapshot_contract import (
     NATIVE_OVERHEAD_BYTES,
     PAYLOAD_NAMES,
+    Approval,
     Compatibility,
     Manifest,
     Payload,
+    check_compatibility,
     check_payload,
     compress_archive,
     digest_file,
     extract_archive,
+    read_manifest,
     require_validated,
     verify_manifest,
     verify_native_payload,
     verify_payloads,
 )
 
-try:
-    from scripts.code_digest import code_digest
-except ModuleNotFoundError:
-    from code_digest import code_digest
+if not __package__ and __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.code_digest import code_digest  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 # Required by the Mongo-only readers, including durable acceptance decisions.
@@ -97,7 +98,7 @@ def compatibility() -> Compatibility:
 def frozen_mongo_archive(directory: Path) -> Path:
     """Check a certified input mirror without requiring its old SQL or runtime."""
     manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
-    if manifest.format_version != 1:
+    if manifest.format_version not in (1, 2):
         raise ValueError("Unsupported source snapshot format")
     expected = compatibility()
     if (
@@ -401,12 +402,17 @@ class Builder:
         )
 
     # Server metadata combines counts, BSON hashes and external source documents.
-    def inspect(self, mongo: str, postgres: str) -> dict[str, Any]:
+    def inspect(
+        self, mongo: str, postgres: str, *, approved: bool = False
+    ) -> dict[str, Any]:
         metadata = self.mongo(
             mongo,
-            r"""
-            const names=['raw_ingestions','ingestion_validations',
-                         'source_input_archives','source_input_rows'];
+            "const approved="
+            + json.dumps(approved)
+            + ";const names="
+            + json.dumps(MONGO_COLLECTIONS)
+            + ";"
+            + r"""
             const counts=Object.fromEntries(names.map(n=>[n,db[n].countDocuments()]));
             if (names.some(n=>!counts[n])) throw Error('Empty public collection');
             if (db.raw_ingestions.countDocuments({source:{$nin:['cvm','b3']}}))
@@ -421,6 +427,7 @@ class Builder:
                     a.validation !== 'zip-crc-and-lossless-row-layout-v1' ||
                     !/^https:\/\/(dados.cvm.gov.br|bvmf.bmfbovespa.com.br)\//.test(
                         a.source_url)) throw Error('Unadmitted source archive');
+                if (approved) continue;
                 for (const [member,count] of Object.entries(a.member_counts)) {
                     const q={artifact_id:a.artifact_id,parser_version:a.parser_version,
                              member:member};
@@ -435,7 +442,7 @@ class Builder:
                     expected+=count;
                 }
             }
-            if (expected !== counts.source_input_rows)
+            if (!approved && expected !== counts.source_input_rows)
                 throw Error('Orphan source rows');
             return {coverage:counts,mongo_hashes:hashes.collections,
                     source_archives:archives, mongo_bytes:db.stats().storageSize+
@@ -470,7 +477,7 @@ class Builder:
                 self.sql(postgres, f"SELECT count(*) FROM {table}")
             )
         self.require_ticker_sections(postgres)
-        for table in EMPTY_TABLES:
+        for table in () if approved else EMPTY_TABLES:
             if int(self.sql(postgres, f"SELECT count(*) FROM {table}")):
                 raise ValueError(f"Private/operational state in {table}")
         if int(
@@ -502,10 +509,11 @@ class Builder:
         """,
             )
         )
-        metadata["disk_bytes"] = {
-            "mongo": self.disk_bytes(mongo, "/data/db"),
-            "postgres": self.disk_bytes(postgres, "/var/lib/postgresql/data"),
-        }
+        if not approved:
+            metadata["disk_bytes"] = {
+                "mongo": self.disk_bytes(mongo, "/data/db"),
+                "postgres": self.disk_bytes(postgres, "/var/lib/postgresql/data"),
+            }
         metadata["data_revision"] = hashlib.sha256(
             json.dumps([metadata["mongo_hashes"], sql_hashes], sort_keys=True).encode()
         ).hexdigest()
@@ -531,43 +539,184 @@ class Builder:
     def offline_checks(self, env: dict[str, str], log: str) -> None:
         self.command([str(Path(__file__)), "check-offline"], env, log)
 
+    @contextmanager
+    def frozen_pair(self, mongo: str, postgres: str) -> Iterator[None]:
+        """Hold writes on the approved databases only for the export."""
+        tables = ", ".join(
+            f"public.{name}"
+            for name in (*SQL_TABLE_ORDER, *EMPTY_TABLES, "alembic_version")
+        )
+        # psql rolls back on EOF. Never change database defaults or write rows.
+        with subprocess.Popen(
+            [
+                "docker",
+                "exec",
+                "-i",
+                postgres,
+                "psql",
+                "-XqAt",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                "smaug",
+                "-d",
+                "smaug",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self.log,
+            text=True,
+        ) as session:
+            assert session.stdin is not None
+            assert session.stdout is not None
+            try:
+                session.stdin.write(
+                    f"BEGIN; LOCK TABLE {tables} IN SHARE MODE NOWAIT;\n"
+                    "SELECT 'locked';\n"
+                )
+                session.stdin.flush()
+                if session.stdout.readline().strip() != "locked":
+                    raise ValueError("Could not freeze PostgreSQL writers")
+                # mongosh serializes BSON Long as an object with high/low words.
+                locked = self.mongo(
+                    mongo,
+                    "const r=db.adminCommand({fsync:1,lock:true});"
+                    "return {ok:r.ok,lockCount:Number(r.lockCount)};",
+                )
+                if locked.get("ok") != 1:
+                    raise ValueError("Could not freeze MongoDB writers")
+                try:
+                    if locked.get("lockCount") != 1:
+                        raise ValueError("MongoDB was already locked")
+                    yield
+                    if session.poll() is not None:
+                        raise RuntimeError("Lost PostgreSQL lock")
+                finally:
+                    result = self.mongo(
+                        mongo,
+                        "const r=db.adminCommand({fsyncUnlock:1});"
+                        "return {ok:r.ok,lockCount:Number(r.lockCount)};",
+                    )
+                    if result.get("ok") != 1 or result.get("lockCount") != 0:
+                        raise RuntimeError("Check MongoDB lock state")
+            finally:
+                session.stdin.close()
+                session.wait()
+            if session.returncode:
+                raise RuntimeError("PostgreSQL lock session failed")
+
+    def mongo_exclusions(self, mongo: str) -> list[str]:
+        """Require real public collections and exclude every other namespace."""
+        names = self.mongo(
+            mongo,
+            "return db.getCollectionInfos({}, {nameOnly:true})"
+            ".map(({name,type})=>[name,type]);",
+        )
+        collections = {name for name, kind in names if kind == "collection"}
+        if not collections.issuperset(MONGO_COLLECTIONS):
+            raise ValueError("Missing public MongoDB collection")
+        return sorted({name for name, _ in names}.difference(MONGO_COLLECTIONS))
+
+    def check_public_source(self, mongo: str, postgres: str, schema: str) -> None:
+        """Check public namespaces and metadata without editing the source."""
+        self.mongo_exclusions(mongo)
+        if self.mongo(
+            mongo,
+            r"""
+            function privateField(value) {
+                if (typeof value === 'string')
+                    return /^(\/|[A-Za-z]:[\\/]|file:|\\\\)/.test(value);
+                if (!value || typeof value !== 'object') return false;
+                return Object.entries(value).some(([key,item]) =>
+                    /path|directory|cache_dir|hostname|username/i.test(key) ||
+                    privateField(item));
+            }
+            if (db.ingestion_validations.findOne({approval_note:{$ne:null}}))
+                return true;
+            for (const doc of db.source_input_archives.find({}, {_id:0}))
+                if (privateField(doc)) return true;
+            for (const doc of db.ingestion_validations.find())
+                if (privateField([doc.evidence,doc.observations,doc.findings]))
+                    return true;
+            for (const doc of db.raw_ingestions.find({}, {request:1}))
+                if (privateField(doc.request)) return true;
+            return false;
+        """,
+        ):
+            raise ValueError("Private ingestion metadata in approval database")
+        tables = self.sql(
+            postgres,
+            "SELECT relname FROM pg_class "
+            "WHERE relnamespace='public'::regnamespace "
+            "AND relkind IN ('r','p','v','m','f')",
+        )
+        if set(tables.splitlines()) != {
+            *SQL_TABLE_ORDER,
+            *EMPTY_TABLES,
+            "alembic_version",
+        }:
+            raise ValueError("Unexpected public schema tables")
+        if (
+            self.sql(postgres, "SELECT version_num FROM public.alembic_version")
+            != schema
+        ):
+            raise ValueError("Unexpected Alembic revision")
+
     def export(self, mongo: str, postgres: str, output: Path) -> None:
         # The isolated build has no app services. Make both DBs reject writes
         # as well, spanning the entire pair of logical exports.
         self.sql(postgres, "ALTER DATABASE smaug SET default_transaction_read_only=on")
         self.mongo(mongo, "return db.adminCommand({fsync:1,lock:true});")
         try:
-            with subprocess.Popen(
-                ["docker", "exec", mongo, "mongodump", "--db=smaug", "--archive"],
-                stdout=subprocess.PIPE,
-                stderr=self.log,
-            ) as dump:
-                assert dump.stdout is not None
-                try:
-                    compress_archive(dump.stdout, output / PAYLOAD_NAMES[0])
-                finally:
-                    dump.stdout.close()
-                if dump.wait() != 0:
-                    raise RuntimeError("Mongo logical export failed")
-            self.stream(
-                [
-                    "docker",
-                    "exec",
-                    postgres,
-                    "pg_dump",
-                    "-U",
-                    "smaug",
-                    "-d",
-                    "smaug",
-                    "--format=custom",
-                    "--compress=9",
-                    "--no-owner",
-                    "--no-acl",
-                ],
-                output / PAYLOAD_NAMES[1],
-            )
+            self.dump_pair(mongo, postgres, output)
         finally:
             self.mongo(mongo, "return db.adminCommand({fsyncUnlock:1});")
+
+    def dump_pair(self, mongo: str, postgres: str, output: Path) -> None:
+        """Stream both logical dumps while the caller holds a stable revision."""
+        # mongodump accepts repeated exclusions for a single database archive.
+        # Enumerate again under the write lock, never reuse the inventory list.
+        exclusions = self.mongo_exclusions(mongo)
+        with subprocess.Popen(
+            [
+                "docker",
+                "exec",
+                mongo,
+                "mongodump",
+                "--db=smaug",
+                "--archive",
+                *(f"--excludeCollection={name}" for name in exclusions),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=self.log,
+        ) as dump:
+            assert dump.stdout is not None
+            try:
+                compress_archive(dump.stdout, output / PAYLOAD_NAMES[0])
+            finally:
+                dump.stdout.close()
+            if dump.wait() != 0:
+                raise RuntimeError("Mongo logical export failed")
+        self.stream(
+            [
+                "docker",
+                "exec",
+                postgres,
+                "pg_dump",
+                "-U",
+                "smaug",
+                "-d",
+                "smaug",
+                "--format=custom",
+                "--compress=9",
+                "--no-owner",
+                "--no-acl",
+                "--schema=public",
+                "--no-comments",
+                *[f"--exclude-table-data=public.{table}" for table in EMPTY_TABLES],
+            ],
+            output / PAYLOAD_NAMES[1],
+        )
 
     def restore(self, mongo: str, postgres: str, directory: Path) -> dict[str, Any]:
         verify_payloads(directory, compatibility())
@@ -669,7 +818,7 @@ class Builder:
 def check_offline(*, histories: bool = False) -> None:
     # Reuse the phase-4 boundary guard. No financial files or external network
     # are available to doctor, identity selection or the read repositories.
-    from profile_analysis import deny_sources
+    from scripts.profile_analysis import deny_sources
 
     from smaug.entrypoints import cli
 
@@ -863,6 +1012,8 @@ def complete_validation(builder: Builder, output: Path, manifest: Manifest) -> N
 
 def validate_candidate(directory: Path, work: Path) -> None:
     manifest = verify_payloads(directory, compatibility())
+    if manifest.format_version != 1:
+        raise ValueError("Only qualification candidates support full validation")
     if manifest.validation.get("doctor_exit_status") != 0:
         raise ValueError("Candidate lacks a successful construction diagnostic")
     work.mkdir(parents=True, exist_ok=False)
@@ -871,10 +1022,127 @@ def validate_candidate(directory: Path, work: Path) -> None:
         complete_validation(builder, directory.resolve(), manifest)
 
 
+def approval_sources(args: argparse.Namespace) -> tuple[str, str]:
+    """Require explicit, distinct Docker targets for the approval environment."""
+    mongo, postgres = args.mongo, args.postgres
+    if mongo == postgres or any(
+        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value)
+        for value in (mongo, postgres)
+    ):
+        raise ValueError("Expected two distinct approval container names")
+    return mongo, postgres
+
+
+def database_images(builder: Builder, mongo: str, postgres: str) -> dict[str, str]:
+    """Pin the database images used by the approved pair."""
+    return {
+        name: builder.run(["docker", "inspect", "--format", "{{.Image}}", container])
+        for name, container in (("mongo", mongo), ("postgres", postgres))
+    }
+
+
+def inventory_approval(args: argparse.Namespace) -> None:
+    """Describe an upstream candidate without granting approval or exporting files."""
+    mongo, postgres = approval_sources(args)
+    contract = compatibility()
+    with tempfile.TemporaryDirectory() as scratch:
+        builder = Builder(Path(scratch))
+        with builder.log:
+            builder.check_public_source(mongo, postgres, contract.alembic_revision)
+            inventory = builder.inspect(mongo, postgres, approved=True)
+            print(
+                json.dumps(
+                    {
+                        "status": "pending",
+                        "approved_at": None,
+                        "compatibility": contract.model_dump(),
+                        "database_images": database_images(builder, mongo, postgres),
+                        "data_revision": inventory["data_revision"],
+                    },
+                    indent=2,
+                )
+            )
+
+
+def export_approved(args: argparse.Namespace) -> None:
+    """Export one approved pair without preparing or restoring any databases."""
+    raw = args.approval.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.approval_sha256:
+        raise ValueError("Approval differs from the trusted digest")
+    approval = Approval.model_validate_json(raw)
+    expected = compatibility()
+    check_compatibility(approval.compatibility, expected)
+    mongo, postgres = approval_sources(args)
+    output = args.output.absolute()
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
+        work = Path(scratch)
+        stage = work / "pair"
+        stage.mkdir()
+        builder = Builder(work)
+        with builder.log:
+            images = database_images(builder, mongo, postgres)
+            if images != approval.database_images:
+                raise ValueError("Unapproved database images")
+            with builder.frozen_pair(mongo, postgres):
+                builder.check_public_source(mongo, postgres, expected.alembic_revision)
+                inventory = builder.inspect(mongo, postgres, approved=True)
+                if inventory["data_revision"] != approval.data_revision:
+                    raise ValueError("Live pair differs from the approved revision")
+                builder.dump_pair(mongo, postgres, stage)
+        payloads = [
+            Payload(
+                name=name,
+                size_bytes=(stage / name).stat().st_size,
+                sha256=digest_file(stage / name),
+            )
+            for name in PAYLOAD_NAMES
+        ]
+        manifest = Manifest(
+            format_version=2,
+            created_at=datetime.now(UTC).isoformat(),
+            compatibility=approval.compatibility,
+            data_revision=approval.data_revision,
+            source_archives=inventory["source_archives"],
+            source_dates=inventory["source_dates"],
+            coverage=inventory["coverage"],
+            mongo_hashes=inventory["mongo_hashes"],
+            sql_hashes=inventory["sql_hashes"],
+            validation={
+                "database_images": images,
+                "approval": approval.model_dump(),
+                "approval_sha256": hashlib.sha256(
+                    approval.model_dump_json().encode()
+                ).hexdigest(),
+            },
+            payloads=payloads,
+            native_size_budget_bytes=payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES,
+        )
+        (stage / "manifest.json").write_bytes(
+            manifest.model_dump_json(indent=2).encode()
+        )
+        require_validated(read_manifest(stage, expected))
+        stage.rename(output)
+    print(output / "manifest.json")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    create = commands.add_parser("build")
+    inventory = commands.add_parser(
+        "inventory", help="Describe a pending revision for upstream review"
+    )
+    inventory.add_argument("--mongo", required=True)
+    inventory.add_argument("--postgres", required=True)
+    export = commands.add_parser("export", help="Export an approved pair")
+    export.add_argument("--mongo", required=True)
+    export.add_argument("--postgres", required=True)
+    export.add_argument("--approval", type=Path, required=True)
+    export.add_argument("--approval-sha256", required=True)
+    export.add_argument("--output", type=Path, required=True)
+    create = commands.add_parser("build", help="Full qualification with recomputation")
     source = create.add_mutually_exclusive_group(required=True)
     source.add_argument("--source-container")
     source.add_argument(
@@ -891,13 +1159,19 @@ def main() -> None:
         pinned = commands.add_parser(name)
         pinned.add_argument("directory", type=Path)
         pinned.add_argument("--manifest-sha256", required=True)
-    validate = commands.add_parser("validate")
+    validate = commands.add_parser(
+        "validate", help="Restore and recompute a qualification candidate"
+    )
     validate.add_argument("directory", type=Path)
     validate.add_argument("--work", type=Path, required=True)
     commands.add_parser("check-offline")
     commands.add_parser("prepare-histories")
     args = parser.parse_args()
-    if args.command == "build":
+    if args.command == "inventory":
+        inventory_approval(args)
+    elif args.command == "export":
+        export_approved(args)
+    elif args.command == "build":
         build(args)
     elif args.command == "validate":
         validate_candidate(args.directory, args.work)

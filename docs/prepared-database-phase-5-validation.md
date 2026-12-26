@@ -5,6 +5,10 @@ PostgreSQL/SQLAlchemy/Alembic para resultados; FastAPI de leitura; Next.js;
 instalador Go/Docker Compose. A ferramenta usa as dependências existentes do
 projeto e os utilitários de dump/restauração das imagens Docker.
 
+Este documento registra a qualificação completa da #352. Para distribuir uma
+base já homologada, siga a [exportação direta](snapshot-export.md) da #381.
+Os passos de restauração e recálculo abaixo pertencem à qualificação.
+
 ## Produção e limites
 
 `scripts/distribution_snapshot.py` produz a base em bancos descartáveis, numa

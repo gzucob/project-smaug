@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       url:
-        description: HTTPS URL for the ZIP containing the three certified snapshot files
+        description: HTTPS URL for the ZIP containing the approved manifest and both dumps
         type: string
         required: true
       sha256:
@@ -37,7 +37,9 @@ jobs:
           printf '%s  %s\n' "$SNAPSHOT_SHA256" "$download" | sha256sum --check
           uv sync --frozen --no-dev
           uv run --no-sync python scripts/installer/stage_snapshot.py "$download" "$RUNNER_TEMP/prepared"
-          uv run --no-sync python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared"
+          revision=$(uv run --no-sync python scripts/distribution_snapshot.py verify "$RUNNER_TEMP/prepared")
+          [[ "$revision" =~ ^[a-f0-9]{64}$ ]]
+          echo "Verified data revision: $revision" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: prepared-database-snapshot

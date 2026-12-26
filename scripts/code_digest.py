@@ -14,7 +14,7 @@ def code_digest(root: Path = ROOT) -> str:
     paths += sorted((root / "src").rglob("*.py"))
     paths += sorted((root / "src").rglob("*.json"))
     paths += sorted((root / "alembic").rglob("*.py"))
-    for path in sorted(paths):
+    for path in sorted(paths, key=lambda item: item.relative_to(root).parts):
         digest.update(path.relative_to(root).as_posix().encode() + b"\0")
         digest.update(path.read_bytes())
     return digest.hexdigest()
