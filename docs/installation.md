@@ -7,8 +7,7 @@
 ## Instalar o Smaug
 
 O pacote `smaug-compose-VERSÃO.zip` atende Windows, macOS e Linux em AMD64 e ARM64.
-A edição **full** usa os mesmos dados da outra edição. Escolha `full`
-para incluir a interface web ou `backend` para usar somente a API e o MCP.
+O Smaug inclui o painel web, o cálculo de indicadores, a API, o MCP e as atualizações.
 
 ### Instalar o Docker Desktop
 
@@ -22,18 +21,18 @@ Guarde a pasta, inclusive o diretório oculto `.smaug`, para as próximas execu�
 
 ### Linux e WSL
 
-Execute `sh install-linux.sh full`. Para atualizar o software, execute
+Execute `sh install-linux.sh`. Para atualizar o software, execute
 `sh update-linux.sh`. No WSL, habilite a integração com a distribuição Linux
 no Docker Desktop.
 
 ### macOS
 
-Execute `sh install-macos.command full`. Para atualizar o software,
+Execute `sh install-macos.command`. Para atualizar o software,
 execute `sh update-macos.command`.
 
 ### Windows
 
-No PowerShell, execute `.\install-windows.bat full`. Para atualizar o
+No PowerShell, execute `.\install-windows.bat`. Para atualizar o
 software, execute `.\update-windows.bat`.
 
 ### Retomar instalação

@@ -4,8 +4,8 @@
 
 <!-- BEGIN SMAUG SETUP GUIDE -->
 
-O MCP consulta a API local nas duas edições. Inicie os serviços do Smaug
-e configure um servidor de transporte stdio no seu cliente. Use `docker`
+O MCP consulta a API local diretamente. Você pode usar o MCP sem abrir o painel no navegador.
+Inicie os serviços do Smaug e configure um servidor de transporte stdio no seu cliente. Use `docker`
 como executável e substitua o caminho abaixo pelo caminho absoluto do arquivo
 `.smaug/active.yaml` da instalação. No Windows use barras normais no JSON,
 por exemplo `C:/Smaug/.smaug/active.yaml`.

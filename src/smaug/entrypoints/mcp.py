@@ -17,7 +17,6 @@ from smaug.shared.mcp_api import JsonObject, McpApiError, McpApiReader
 from smaug.shared.mcp_setup import (
     SETUP_GUIDE_HINT,
     SETUP_GUIDE_URI,
-    SetupEdition,
     SetupPlatform,
     render_setup_guide,
 )
@@ -85,21 +84,18 @@ def create_server(
         """Offline installation, execution and recovery guide for all platforms."""
         return render_setup_guide()
 
-    @server.resource("smaug://setup/{platform}/{edition}", mime_type="text/markdown")
-    def setup_platform_resource(platform: SetupPlatform, edition: SetupEdition) -> str:
-        """Offline guide selected by platform and backend/full edition."""
-        return render_setup_guide(platform, edition)
+    @server.resource("smaug://setup/{platform}", mime_type="text/markdown")
+    def setup_platform_resource(platform: SetupPlatform) -> str:
+        """Offline guide selected by platform."""
+        return render_setup_guide(platform)
 
     @server.tool(annotations=annotations)
-    async def get_setup_guide(
-        platform: SetupPlatform = "all", edition: SetupEdition = "full"
-    ) -> dict[str, JsonValue]:
+    async def get_setup_guide(platform: SetupPlatform = "all") -> dict[str, JsonValue]:
         """Get offline setup and maintenance instructions; never execute commands."""
         return {
             "platform": platform,
-            "edition": edition,
-            "resource_uri": f"{SETUP_GUIDE_URI}/{platform}/{edition}",
-            "markdown": render_setup_guide(platform, edition),
+            "resource_uri": f"{SETUP_GUIDE_URI}/{platform}",
+            "markdown": render_setup_guide(platform),
         }
 
     @server.tool(annotations=annotations)

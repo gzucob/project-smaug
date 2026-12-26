@@ -5,7 +5,6 @@ from importlib.resources import files
 from typing import Literal
 
 type SetupPlatform = Literal["all", "linux", "macos", "windows"]
-type SetupEdition = Literal["backend", "full"]
 
 SETUP_GUIDE_URI = "smaug://setup"
 SETUP_GUIDE_HINT = (
@@ -17,14 +16,10 @@ README_START = "<!-- BEGIN SMAUG SETUP GUIDE -->"
 README_END = "<!-- END SMAUG SETUP GUIDE -->"
 
 
-def render_setup_guide(
-    platform: SetupPlatform = "all", edition: SetupEdition = "full"
-) -> str:
+def render_setup_guide(platform: SetupPlatform = "all") -> str:
     """Select platform instructions locally, without HTTP or command execution."""
     if platform not in ("all", "linux", "macos", "windows"):
         raise ValueError("Unsupported setup platform")
-    if edition not in ("backend", "full"):
-        raise ValueError("Unsupported setup edition")
     sections = _guide_sections()
     selected = (
         text.strip()
@@ -32,7 +27,7 @@ def render_setup_guide(
         if name not in {"linux", "macos", "windows"} or platform in {"all", name}
     )
     text = _select_platform("\n\n".join(selected), platform)
-    return text.replace("@@EDITION@@", edition) + "\n"
+    return text + "\n"
 
 
 def _guide_sections() -> dict[str, str]:
