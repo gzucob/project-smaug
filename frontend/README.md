@@ -1,6 +1,6 @@
 # Frontend do Smaug
 
-Interface web da aplicação: Next.js 15, React 19, Tailwind CSS v4 e TypeScript.
+Interface web da aplicação: Next.js 16, React 19, Tailwind CSS v4 e TypeScript.
 Consulta as análises persistidas pela API; não calcula indicadores financeiros.
 
 Para instalar o Smaug, use o [guia de instalação](../docs/installation.md).

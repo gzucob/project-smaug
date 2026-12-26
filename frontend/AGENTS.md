@@ -9,7 +9,7 @@ the API stays read-only is about *indicators*, and that boundary is untouched.
 
 ## Stack
 
-- **Next.js 15** (App Router, Server Components by default) · **React 19** ·
+- **Next.js 16** (App Router, Server Components by default) · **React 19** ·
   **Tailwind CSS v4** · **TypeScript 5**.
 - Tailwind v4 is **CSS-first**: there is no `tailwind.config`. All design
   tokens live in `@theme` inside `src/app/globals.css`; the PostCSS plugin is
