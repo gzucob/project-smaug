@@ -61,7 +61,9 @@ services:
     entrypoint: [smaug]
   mcp:
     image: ${SMAUG_BACKEND_IMAGE:?manifest required}
-    profiles: [tools]
+    profiles: [tools, mcp]
+    restart: unless-stopped
+    stdin_open: true
     environment:
       MCP_API_BASE_URL: http://api:8000
     entrypoint: [smaug-mcp]

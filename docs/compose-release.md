@@ -126,10 +126,10 @@ retry. Never run `down -v`. Do not start services manually during recovery.
 
 After an upgrade use `-f .smaug/active.yaml` with `--project-name smaug-compose`
 for Compose commands such as the refresh observer above. The original
-`compose.yaml` remains the bootstrap for the scripts. To connect an MCP client
-independently of the package path, use command `docker` with arguments
-`exec -i smaug-compose-api-1 smaug-mcp`. Reconnect after service replacement.
-The client uses the running API container's version.
+`compose.yaml` remains the bootstrap for the scripts. Start the MCP service
+with `docker compose -p smaug-compose -f .smaug/active.yaml up -d mcp`.
+Connect a client using `docker compose -p smaug-compose -f <absolute path to
+.smaug/active.yaml> exec -T mcp smaug-mcp`. Reconnect after service replacement.
 
 ## Historical Windows baseline for #387
 

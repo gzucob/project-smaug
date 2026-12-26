@@ -55,6 +55,18 @@ services:
       timeout: 20s
       retries: 12
       start_period: 10s
+  mcp:
+    profiles: [mcp]
+    image: project-smaug-local-backend
+    restart: unless-stopped
+    stdin_open: true
+    build:
+      context: .
+      args:
+        APPLICATION_COMMIT: ${SMAUG_LOCAL_COMMIT:-unknown}
+    environment:
+      MCP_API_BASE_URL: http://backend:8000
+    entrypoint: [smaug-mcp]
   frontend:
     build: ./frontend
     restart: unless-stopped
