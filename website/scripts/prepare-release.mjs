@@ -10,21 +10,16 @@ export function createManifest(release, { draft = false } = {}) {
   }
   const assets = {};
   const prefix = `${githubURL}/releases/download/${release.tag_name}/`;
-  for (const edition of ['full', 'backend']) {
-    for (const platform of ['windows', 'macos', 'linux']) {
-      for (const architecture of ['amd64', 'arm64']) {
-        const name = installerName(platform, architecture, edition);
-        for (const filename of [name, `${name}.sha256`]) {
-          const matches = release.assets?.filter((asset) => asset.name === filename) ?? [];
-          const asset = matches[0];
-          if (matches.length !== 1 || asset.state !== 'uploaded' || !(asset.size > 0) ||
-              (!draft && asset.browser_download_url !== prefix + filename)) {
-            throw new Error(`Missing or invalid installer asset: ${filename}`);
-          }
-        }
-        assets[name] = prefix + name;
-      }
+  const name = installerName(release.tag_name);
+  const mongo = 'smaug-mongo.archive.xz';
+  for (const filename of [name, `${name}.sha256`, mongo, `${mongo}.sha256`, 'smaug-runtime.json', 'smaug-runtime.json.sha256']) {
+    const matches = release.assets?.filter((asset) => asset.name === filename) ?? [];
+    const asset = matches[0];
+    if (matches.length !== 1 || asset.state !== 'uploaded' || !(asset.size > 0) ||
+        (!draft && asset.browser_download_url !== prefix + filename)) {
+      throw new Error(`Missing or invalid installer asset: ${filename}`);
     }
+    if (filename === name || filename === name + '.sha256') assets[filename] = prefix + filename;
   }
   return { version: release.tag_name, assets };
 }
@@ -47,7 +42,7 @@ export async function prepareRelease({ env = process.env, output = new URL('../p
   if (tag && release.tag_name !== tag) throw new Error('Unexpected installer version');
   const manifest = createManifest(release, { draft: Boolean(draftID) });
   await writeFile(output, JSON.stringify(manifest, null, 2) + '\n');
-  console.log(`Prepared ${Object.keys(manifest.assets).length} installers for ${manifest.version}`);
+  console.log(`Prepared Compose package for ${manifest.version}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fileURLToPath(pathToFileURL(process.argv[1]))) {

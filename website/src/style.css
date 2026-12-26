@@ -64,3 +64,6 @@ footer { border-top: 1px solid var(--color-line); color: var(--color-muted); fon
 .skip-link:focus { top: 8px; }
 @media (max-width: 767px) { .page-shell { padding-inline: 24px; } .hero { padding-block: 34px 42px; } .getting-started { padding-bottom: 32px; } .getting-started p { max-width: none; } .step-number { float: left; margin: 2px 18px 30px 0; } }
 @media (max-width: 380px) { .page-shell { padding-inline: 18px; } .download-panel { padding: 20px; } h1 { font-size: 36px; } }
+
+.getting-started .edition-description { max-width: none; margin-top: 12px; }
+.getting-started code { color: var(--color-copy); overflow-wrap: anywhere; }

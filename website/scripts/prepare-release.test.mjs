@@ -9,14 +9,10 @@ import { githubURL, installerName } from '../src/downloads.ts';
 function publishedRelease() {
   const tag = '2026.10.18-aaaaaaaaaaaa';
   const assets = [];
-  for (const edition of ['full', 'backend']) {
-    for (const platform of ['windows', 'macos', 'linux']) {
-      for (const architecture of ['amd64', 'arm64']) {
-        const name = installerName(platform, architecture, edition);
-        for (const filename of [name, `${name}.sha256`]) {
-          assets.push({ name: filename, state: 'uploaded', size: 100, browser_download_url: `${githubURL}/releases/download/${tag}/${filename}` });
-        }
-      }
+  const name = installerName(tag);
+  for (const file of [name, 'smaug-mongo.archive.xz', 'smaug-runtime.json']) {
+    for (const filename of [file, file + '.sha256']) {
+      assets.push({ name: filename, state: 'uploaded', size: 100, browser_download_url: `${githubURL}/releases/download/${tag}/${filename}` });
     }
   }
   return { tag_name: tag, draft: false, prerelease: false, published_at: '2026-10-18T00:00:00Z', assets };
@@ -24,8 +20,8 @@ function publishedRelease() {
 
 test('site downloads come from a complete published release', () => {
   const manifest = createManifest(publishedRelease());
-  assert.equal(Object.keys(manifest.assets).length, 12);
-  assert.ok(manifest.assets['smaug-backend-installer-macos-arm64.dmg']);
+  assert.equal(Object.keys(manifest.assets).length, 2);
+  assert.ok(manifest.assets[installerName(publishedRelease().tag_name)]);
 });
 
 test('the publication workflow can stage the site for a complete draft', () => {

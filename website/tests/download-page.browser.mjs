@@ -5,7 +5,7 @@ import { githubURL, installerName } from "../src/downloads.ts";
 
 const website = fileURLToPath(new URL("../", import.meta.url));
 const version = "2026.11.28-aaaaaaaaaaaa";
-const filename = installerName("macos", "arm64", "backend");
+const filename = installerName(version);
 const asset = `${githubURL}/releases/download/${version}/${filename}`;
 
 await measureBrowser(process.argv[2], website, async ({ browser, url, collect }) => {
@@ -15,23 +15,25 @@ await measureBrowser(process.argv[2], website, async ({ browser, url, collect })
   const releaseReady = new Promise((done) => { respond = done; });
   await page.route("**/release.json", async (route) => {
     await releaseReady;
-    await route.fulfill({ json: { version, assets: { [filename]: asset } } });
+    await route.fulfill({ json: { version, assets: { [filename]: asset, [filename + ".sha256"]: asset + ".sha256" } } });
   });
 
   await page.goto(url);
   await page.getByRole("button", { name: "Verificando versão…" }).waitFor();
   respond();
-  await page.getByRole("button", { name: "Escolha sistema e arquitetura" }).waitFor();
+  const download = page.getByRole("link", { name: "Baixar Smaug (.zip)" });
+  await download.waitFor();
+  assert.equal(await download.getAttribute("href"), asset);
+  assert.equal(await page.getByRole("link", { name: "Verificar SHA-256" }).getAttribute("href"), asset + ".sha256");
   const system = page.getByRole("combobox", { name: /^Sistema/ });
-  const architecture = page.getByRole("combobox", { name: /^Arquitetura/ });
+  await system.selectOption("windows");
+  await page.getByText(".\\install-windows.bat full").waitFor();
   await system.selectOption("macos");
-  await architecture.selectOption("arm64");
-  await page.getByRole("button", { name: "Instalador indisponível" }).waitFor();
+  await page.getByText("sh install-macos.command full").waitFor();
   await page.getByRole("radio", { name: "Backend" }).check();
-  assert.equal(await page.getByRole("link", { name: "Baixar Smaug Backend" }).getAttribute("href"), asset);
-  await page.getByText("API e MCP, sem interface web. Os mesmos dados nas duas versões.").waitFor();
   await system.selectOption("linux");
-  assert.equal(await architecture.inputValue(), "");
+  await page.getByText("sh install-linux.sh backend").waitFor();
+  assert.equal(await download.getAttribute("href"), asset);
   await collect(page);
   await page.close();
 
@@ -40,7 +42,7 @@ await measureBrowser(process.argv[2], website, async ({ browser, url, collect })
   await failure.route("**/release.json", (route) => route.fulfill({ status: 503 }));
   await failure.goto(url);
   await failure.getByRole("button", { name: "Instalador indisponível" }).waitFor();
-  assert.equal(await failure.getByRole("link", { name: "downloads no GitHub" }).getAttribute("href"), `${githubURL}/releases/latest`);
+  assert.equal(await failure.getByRole("link", { name: /Baixar Smaug/ }).count(), 0);
   await collect(failure);
   await failure.close();
 });
