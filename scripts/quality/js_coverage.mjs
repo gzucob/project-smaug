@@ -25,12 +25,6 @@ const suites = [
     browser: "tests/download-page.browser.mjs",
   },
   {
-    label: "Installer interface",
-    cwd: join(root, "installer"),
-    sources: ["ui/**"],
-    tests: ["tests/*.test.cjs"],
-  },
-  {
     label: "Quality tooling",
     cwd: join(root, "scripts", "quality"),
     sources: ["**/*"],

@@ -24,10 +24,7 @@ jobs:
       generated-docs: ${{ steps.detect.outputs.generated-docs }}
       workflows: ${{ steps.detect.outputs.workflows }}
       workflow-tests: ${{ steps.detect.outputs.workflow-tests }}
-      manager-source: ${{ steps.detect.outputs.manager-source }}
-      manager: ${{ steps.detect.outputs.manager }}
       installer: ${{ steps.detect.outputs.installer }}
-      desktop-packages: ${{ steps.detect.outputs.desktop-packages }}
       installer-runners: ${{ steps.detect.outputs.installer-runners }}
       browser: ${{ steps.detect.outputs.browser }}
       required: ${{ steps.detect.outputs.required }}
@@ -49,11 +46,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: docker://rhysd/actionlint:1.7.7
         with:
-          go-version: '1.27.2'
-          cache: false
-      - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 -shellcheck= -pyflakes=
+          args: -shellcheck= -pyflakes=
       - uses: astral-sh/setup-uv@v5
         if: needs.changes.outputs.workflow-tests != ''
         with:
@@ -114,6 +109,18 @@ jobs:
           python-version: "3.13"
       - name: Sync deps
         run: uv sync --frozen
+      - name: Check Compose shell launchers
+        run: |
+          for script in scripts/compose-release/*.{sh,command}; do sh -n "$script"; done
+          bash -n scripts/installer/ci-regression.sh
+      - name: Check Compose PowerShell syntax
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'scripts/compose-release/run.ps1'), [ref]$null, [ref]$errors
+          ) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
       - name: Ruff lint
         run: uv run --no-sync ruff check .
       - name: Ruff format
@@ -144,74 +151,9 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
 
-  manager-source:
-    needs: changes
-    if: needs.changes.outputs.manager-source == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # Windows Git rejects NTFS stream names even outside a sparse checkout.
-      # Transfer only the portable manager sources from the same checked ref.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: manager-source
-          path: |
-            installer/
-            scripts/installer/
-            scripts/quality/verify_launchers.py
-            LICENSE
-          retention-days: 1
-          if-no-files-found: error
-
-  manager:
-    needs: [changes, manager-source]
-    if: needs.changes.outputs.manager == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: installer
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: manager-source
-          path: .
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.2'
-          cache: true
-          cache-dependency-path: installer/go.mod
-      # Reuse compiled packages, but execute the suite on every runner.
-      - run: go test -count=1 ./...
-      - run: go vet ./...
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - run: node --test tests/app.test.cjs
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - run: python ../scripts/quality/verify_launchers.py
-      - name: Validate PowerShell launcher syntax
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'install.ps1'), [ref]$null, [ref]$errors) | Out-Null
-          if ($errors.Count) { throw ($errors | Out-String) }
-      - name: Validate Bash launcher syntax
-        if: runner.os != 'Windows'
-        run: bash -n install.sh ../scripts/installer/ci-regression.sh
-
   installer:
-    needs: [changes, quality, frontend]
-    if: >-
-      ${{ !cancelled() && needs.changes.outputs.installer == 'true' &&
-      (needs.quality.result == 'success' || needs.quality.result == 'skipped') &&
-      (needs.frontend.result == 'success' || needs.frontend.result == 'skipped') }}
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -219,27 +161,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      SMAUG_TEST_PACKAGES: ${{ needs.changes.outputs.desktop-packages }}
       SMAUG_TEST_INSTALLED_BROWSER: ${{ needs.changes.outputs.browser == 'true' && matrix.runner == 'ubuntu-22.04' && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: '3.13'
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.2'
-          cache: true
-          # Cross-compilation populates a different cache from native Go tests.
-          cache-dependency-path: |
-            installer/go.mod
-            scripts/installer/ci-regression.sh
-      - run: uv sync --frozen
-      - name: Test Python packaging and snapshot tooling
-        if: matrix.runner == 'ubuntu-22.04' && needs.quality.result == 'skipped'
-        run: >-
-          uv run --no-sync pytest tests/test_distribution_snapshot.py tests/test_build_release.py
-          tests/test_installer_verifiers.py tests/test_stage_snapshot.py
       - uses: actions/setup-node@v4
         if: env.SMAUG_TEST_INSTALLED_BROWSER == '1'
         with:
@@ -266,70 +190,11 @@ jobs:
         with:
           builder: ${{ steps.builder.outputs.name }}
           context: frontend
-          tags: 127.0.0.1:5501/smaug-frontend:ci
+          tags: smaug-frontend:ci
           load: true
           cache-from: type=gha,scope=ci-frontend-${{ runner.arch }}
           cache-to: type=gha,scope=ci-frontend-${{ runner.arch }},mode=min,ignore-error=true
       - run: bash scripts/installer/ci-regression.sh
-      - uses: actions/upload-artifact@v4
-        if: matrix.runner == 'ubuntu-22.04' && needs.changes.outputs.desktop-packages == 'true'
-        with:
-          name: native-installer-packages
-          path: |
-            dist/installers/smaug-*installer*.exe*
-            dist/installers/smaug-*installer-macos-*
-          retention-days: 3
-          if-no-files-found: error
-
-  desktop-packages:
-    needs: [changes, installer, manager-source]
-    if: >-
-      ${{ !cancelled() && needs.changes.result == 'success' &&
-      needs.changes.outputs.desktop-packages == 'true' &&
-      needs.installer.result == 'success' && needs.manager-source.result == 'success' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: manager-source
-          path: .
-      - uses: actions/download-artifact@v4
-        with:
-          name: native-installer-packages
-          path: dist/installers
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Package and verify macOS disk images
-        if: runner.os == 'macOS'
-        run: |
-          python3 scripts/installer/package_desktop.py --input dist/installers --version 0.0.0-ci --system macos
-          python3 scripts/installer/verify_desktop.py --input dist/installers --system macos
-      - name: Verify Windows executables
-        if: runner.os == 'Windows'
-        run: python scripts/installer/verify_desktop.py --input dist/installers --system windows
-      - uses: actions/setup-go@v5
-        if: runner.os == 'Windows'
-        with:
-          go-version: '1.27.2'
-          cache: true
-          cache-dependency-path: installer/go.mod
-      - name: Exercise Windows desktop launchers
-        if: runner.os == 'Windows'
-        run: ./scripts/installer/verify_windows_gui.ps1 -InputDirectory dist/installers
-      - uses: actions/upload-artifact@v4
-        if: runner.os == 'macOS'
-        with:
-          name: macos-installer-preview
-          path: |
-            dist/installers/*.dmg
-            dist/installers/*.dmg.sha256
-          retention-days: 3
-          if-no-files-found: error
 
   website:
     needs: changes
@@ -351,7 +216,7 @@ jobs:
 
   regressions:
     name: Regressions
-    needs: [changes, workflows, generated-docs, quality, frontend, manager-source, manager, installer, desktop-packages, website]
+    needs: [changes, workflows, generated-docs, quality, frontend, installer, website]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
