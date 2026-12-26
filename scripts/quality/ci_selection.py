@@ -114,15 +114,16 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
         if path.startswith("website/"):
             required.add("website")
 
-        if path in {"installer/images.json", "scripts/compose-release/compose.yaml"}:
+        if path in {
+            "scripts/compose-release/images.json",
+            "scripts/compose-release/compose.yaml",
+        }:
             compose = True
-        if path.startswith(("installer/", "scripts/installer/")):
+        if path.startswith("scripts/installer/"):
             required.add("quality")
         if path == "scripts/quality/stage_release.sh":
             required.update(("quality", "website"))
-        elif path in {
-            "scripts/distribution_snapshot.py",
-        }:
+        elif path == "scripts/distribution_snapshot.py":
             required.add("quality")
         elif path in {
             "scripts/installer/ci-regression.sh",
@@ -158,7 +159,7 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
         if ".github/workflows/test-installers.yml" in paths:
             workflow_tests.append(
                 "tests/test_installer_verifiers.py::"
-                "test_manual_installer_dispatch_uses_only_the_selected_targets"
+                "test_manual_dispatch_builds_one_compose_package"
             )
     runners = ["ubuntu-22.04"]
     if full:

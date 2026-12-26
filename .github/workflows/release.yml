@@ -122,10 +122,22 @@ jobs:
       - name: Verify the public release and download page
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$VERSION"
+          archive="smaug-compose-$VERSION.zip"
+          prefix="https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION"
           for delay in 0 3 6 12 24 48; do
             sleep "$delay"
             if curl -fsSL "${SITE_URL%/}/release.json" |
-                jq -e --arg version "$VERSION" '.version == $version'; then exit 0; fi
+                jq -e --arg version "$VERSION" --arg zip "$archive" --arg prefix "$prefix" '
+                  .version == $version and
+                  .assets == {($zip): ($prefix + "/" + $zip),
+                              ($zip + ".sha256"): ($prefix + "/" + $zip + ".sha256")}' &&
+                curl -fsSL "$prefix/$archive.sha256" -o "$archive.sha256" &&
+                curl -fsSL "$prefix/$archive" -o "$archive" &&
+                sha256sum --strict --check "$archive.sha256" &&
+                curl -fsSIL "$prefix/smaug-mongo.archive.xz" -o /dev/null &&
+                curl -fsSIL "$prefix/smaug-runtime.json" -o /dev/null; then
+              exit 0
+            fi
           done
           exit 1
 

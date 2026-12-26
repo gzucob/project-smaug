@@ -30,7 +30,7 @@ from alembic.script import ScriptDirectory
 
 from smaug.analysis.domain.indicators import CALCULATION_CONTRACT_VERSION
 from smaug.shared.snapshot_contract import (
-    NATIVE_OVERHEAD_BYTES,
+    PACKAGE_OVERHEAD_BYTES,
     PAYLOAD_NAMES,
     Approval,
     Compatibility,
@@ -44,8 +44,8 @@ from smaug.shared.snapshot_contract import (
     read_manifest,
     require_validated,
     verify_manifest,
-    verify_native_payload,
     verify_payloads,
+    verify_postgres_payload,
 )
 
 if not __package__ and __name__ == "__main__":
@@ -946,7 +946,7 @@ def build(args: argparse.Namespace) -> None:
                 },
             },
             payloads=payloads,
-            native_size_budget_bytes=payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES,
+            native_size_budget_bytes=payloads[1].size_bytes + PACKAGE_OVERHEAD_BYTES,
         )
         manifest_path = output / "manifest.json"
         manifest_path.write_text(manifest.model_dump_json(indent=2) + "\n")
@@ -1118,7 +1118,7 @@ def export_approved(args: argparse.Namespace) -> None:
                 ).hexdigest(),
             },
             payloads=payloads,
-            native_size_budget_bytes=payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES,
+            native_size_budget_bytes=payloads[1].size_bytes + PACKAGE_OVERHEAD_BYTES,
         )
         (stage / "manifest.json").write_bytes(
             manifest.model_dump_json(indent=2).encode()
@@ -1155,7 +1155,7 @@ def main() -> None:
     create.add_argument("--as-of", required=True)
     verify = commands.add_parser("verify")
     verify.add_argument("directory", type=Path)
-    for name in ("verify-native", "verify-manifest"):
+    for name in ("verify-postgres", "verify-manifest"):
         pinned = commands.add_parser(name)
         pinned.add_argument("directory", type=Path)
         pinned.add_argument("--manifest-sha256", required=True)
@@ -1175,10 +1175,10 @@ def main() -> None:
         build(args)
     elif args.command == "validate":
         validate_candidate(args.directory, args.work)
-    elif args.command in ("verify-native", "verify-manifest"):
+    elif args.command in ("verify-postgres", "verify-manifest"):
         verifier = (
-            verify_native_payload
-            if args.command == "verify-native"
+            verify_postgres_payload
+            if args.command == "verify-postgres"
             else verify_manifest
         )
         result = verifier(args.directory, compatibility(), args.manifest_sha256)

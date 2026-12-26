@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from scripts.installer import build_compose_release as builder
-from scripts.installer.build_release import _manifest_contract, sha256
+from scripts.installer.release_snapshot import _manifest_contract, sha256
 
 from smaug.shared import compose_contract
 from tests.test_distribution_snapshot import make_snapshot
@@ -41,7 +41,7 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
         },
     }
     path.write_text(json.dumps(manifest))
-    contract = _manifest_contract(path, None)
+    contract = _manifest_contract(path)
     monkeypatch.setattr(builder, "snapshot_contract", lambda _: contract)
     monkeypatch.setattr(builder, "validate_image", lambda _: None)
     monkeypatch.setattr(

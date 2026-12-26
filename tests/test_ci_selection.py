@@ -32,18 +32,18 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         (["scripts/quality/pre_push.py"], {"quality"}, False),
         (["frontend/src/components/TickerCard.tsx"], {"frontend"}, False),
         (["website/src/App.tsx"], {"website"}, False),
-        (["installer/gui_test.go"], {"quality"}, False),
+        (["scripts/installer/build_software.py"], {"quality"}, False),
         (
-            ["installer/compose.yaml", "installer/images.json"],
+            ["scripts/compose-release/images.json"],
             {"quality"} | COMPOSE_JOBS,
             False,
         ),
         (
-            ["installer/install.ps1"],
+            ["scripts/compose-release/run.ps1"],
             {"quality"},
             False,
         ),
-        (["scripts/installer/package_desktop.py"], {"quality"}, False),
+        (["scripts/installer/build_compose_release.py"], {"quality"}, False),
         (["scripts/distribution_snapshot.py"], {"quality"}, False),
         (["scripts/installer/stage_snapshot.py"], {"quality"}, False),
         (["scripts/quality/stage_release.sh"], {"quality", "website"}, False),
@@ -140,7 +140,7 @@ def test_workflow_job_runs_only_contracts_not_covered_elsewhere(
         ),
         "manual": (
             "tests/test_installer_verifiers.py::"
-            "test_manual_installer_dispatch_uses_only_the_selected_targets"
+            "test_manual_dispatch_builds_one_compose_package"
         ),
     }
     assert selection["workflow-tests"].split() == [tests[key] for key in expected]

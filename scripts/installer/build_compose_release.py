@@ -1,4 +1,4 @@
-"""Build an experimental, certified single-ZIP Compose release."""
+"""Build a certified single-ZIP Compose release."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from scripts.installer.build_release import ROOT, sha256, snapshot_contract
+from scripts.installer.release_snapshot import ROOT, sha256, snapshot_contract
 
 ASSETS = ROOT / "scripts" / "compose-release"
 PIN = re.compile(r"^[a-z0-9./:_-]+@sha256:[a-f0-9]{64}$")

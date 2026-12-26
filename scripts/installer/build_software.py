@@ -19,7 +19,7 @@ def build_software(
     output: Path, version: str, commit: str, backend: str, frontend: str
 ) -> Path:
     """Produce a pinned runtime independently of the initial database pair."""
-    images = json.loads((ROOT / "installer/images.json").read_bytes())
+    images = json.loads((ROOT / "scripts/compose-release/images.json").read_bytes())
     images.update(backend=backend, frontend=frontend)
     compose = (ASSETS / "compose.yaml").read_text(encoding="utf-8")
     for name, image in images.items():

@@ -116,7 +116,7 @@ def check_mcp(
             },
         )
         assert not guide.get("isError", False), guide
-        assert "mcp register" in guide["structuredContent"]["markdown"]
+        assert "docker compose" in guide["structuredContent"]["markdown"]
         resource = call(
             4, "resources/read", {"uri": f"smaug://setup/linux/{setup_edition}"}
         )
@@ -156,7 +156,7 @@ def check_mcp(
 def verify_installation() -> None:
     root = Path(__file__).resolve().parents[2]
     assets = root / "scripts/compose-release"
-    images = json.loads((root / "installer/images.json").read_bytes())
+    images = json.loads((root / "scripts/compose-release/images.json").read_bytes())
     for key, value in images.items():
         os.environ[f"SMAUG_{key.upper()}_IMAGE"] = value
     api, web = port(), port()

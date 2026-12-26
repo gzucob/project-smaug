@@ -67,15 +67,11 @@ if [[ -n "$existing" ]]; then
   jq -e --arg sha "$GITHUB_SHA" '.draft == true and .target_commitish == $sha' \
     <<< "$existing" >/dev/null
 else
-  tested=$(jq -er .tested "$CANDIDATE")
+  tested=$(jq -er .head "$CANDIDATE")
   cat > "$stage/release-notes.md" <<EOF
-Native Smaug installers for Windows, Linux and macOS. Validated candidate: $tested.
+Smaug for Docker Compose on Windows, macOS and Linux. Validated candidate $tested.
 
-Open the graphical installer for your system: .exe on Windows, .dmg on macOS, or .deb on Ubuntu/Debian. Choose Full or Backend in the browser interface and click Install. Docker Desktop must be installed and running. The installer opens with bundled consolidated data and downloads any missing Docker images. The matching raw MongoDB snapshot is downloaded in the background.
-
-Use the installed Smaug shortcut to start, stop, update, or connect MCP without terminal commands. CLI commands remain available for automation.
-
-The ZIP/tar runtime archives are for upgrades. Use a native installer for a fresh installation.
+Download smaug-compose-$VERSION.zip and extract it. Start Docker and run the install script for your operating system with full or backend. Keep the folder for future updates. The ZIP includes PostgreSQL data. MongoDB is retrieved separately in the background.
 EOF
   gh release create "$VERSION" --draft --target "$GITHUB_SHA" \
     --title "Smaug $VERSION" --notes-file "$stage/release-notes.md"
@@ -98,33 +94,27 @@ upload_verified() (
   gh release upload "$VERSION" "${assets[@]}" --clobber
 )
 
-runtime="$stage/runtime"
-gh run download "$CANDIDATE_RUN" --name installer-runtime --dir "$runtime"
-for edition in backend full; do
-  jq -e --slurpfile record "$CANDIDATE" '
-    .version == $record[0].version and .commit == $record[0].tested
-    and .images.backend == $record[0].backend and .images.frontend == $record[0].frontend
-    and .snapshot != null' "$runtime/$edition/manifest.json" >/dev/null
-done
-for bundle in "smaug-backend-$VERSION" "smaug-full-$VERSION"; do
-  for extension in zip tar.gz; do
-    [[ -s "$runtime/$bundle.$extension.sha256" ]]
-  done
-done
-upload_verified "$runtime"
+runtime="$stage/compose"
+gh run download "$CANDIDATE_RUN" --name installer-compose --dir "$runtime"
+zip="$runtime/smaug-compose-$VERSION.zip"
+[[ -s "$zip.sha256" && -s "$runtime/smaug-runtime.json.sha256" ]]
+unzip -p "$zip" release-manifest.json > "$stage/manifest.json"
+jq -e --slurpfile record "$CANDIDATE" '
+  .version == $record[0].version and .commit == $record[0].head
+  and .images.backend == $record[0].backend and .images.frontend == $record[0].frontend
+  and .snapshot != null' "$stage/manifest.json" >/dev/null
+jq -e --slurpfile manifest "$stage/manifest.json" \
+  '(.manifest | fromjson) == $manifest[0]' "$runtime/smaug-runtime.json" >/dev/null
+unzip -p "$zip" compose.yaml > "$stage/compose.yaml"
+jq -ej .compose "$runtime/smaug-runtime.json" | cmp - "$stage/compose.yaml"
 mongo="$stage/mongo"
 gh run download "$CANDIDATE_RUN" --name installer-mongo-snapshot --dir "$mongo"
 [[ -s "$mongo/smaug-mongo.archive.xz.sha256" ]]
+unzip -p "$zip" mongo-seed.json | jq -e --arg version "$VERSION" \
+  --arg digest "$(cut -d' ' -f1 "$mongo/smaug-mongo.archive.xz.sha256")" \
+  '.release == $version and .payload.sha256 == $digest' >/dev/null
+upload_verified "$runtime"
 upload_verified "$mongo"
-rm -rf -- "$mongo"
-for system in linux windows darwin; do
-  for arch in amd64 arm64; do
-    native="$stage/$system-$arch"
-    gh run download "$CANDIDATE_RUN" --name "native-$system-$arch" --dir "$native"
-    upload_verified "$native"
-    rm -rf -- "$native"
-  done
-done
 
 (
   cd website

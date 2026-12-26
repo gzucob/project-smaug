@@ -66,7 +66,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Internal deployment identity; the native installer sets this in Compose.
+    # Internal deployment identity; set by the Compose package.
     # Local checkouts, including development containers, retain source files.
     runtime_context: Literal["development", "installation"] = Field(
         default="development",

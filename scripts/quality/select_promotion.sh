@@ -35,9 +35,7 @@ jq -e --arg mode "$mode" --arg tree "$tree" --arg base "$base" --arg head "$head
 
 if [[ "$mode" == release || "$mode" == software ]]; then
   version=$(jq -er '.version | select(test("^[0-9]{4}\\.[0-9]{2}\\.[0-9]{2}-[a-f0-9]{12}$"))' "$candidate")
-  tested=$(jq -er .tested "$candidate")
-  if [[ "$mode" == software ]]; then tested="$head"; fi
-  [[ "$version" == *-"${tested:0:12}" ]]
+  [[ "$version" == *-"${head:0:12}" ]]
   printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 fi
 printf 'mode=%s\nrun=%s\nattempt=%s\ncandidate=%s\n' "$mode" "$run_id" "$attempt" "$candidate" >> "$GITHUB_OUTPUT"

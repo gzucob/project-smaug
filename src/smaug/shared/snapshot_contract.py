@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 PAYLOAD_NAMES = ("mongo.archive.xz", "postgres.dump")
 RELEASE_ASSET_LIMIT = 2 * 1024**3
-NATIVE_OVERHEAD_BYTES = 128 * 1024**2
+PACKAGE_OVERHEAD_BYTES = 128 * 1024**2
 
 
 class StrictModel(BaseModel):
@@ -77,6 +77,7 @@ class Manifest(StrictModel):
     # Phase-4 reports contain heterogeneous timing and coverage metadata.
     validation: dict[str, Any]
     payloads: list[Payload]
+    # Preserve the serialized key in existing certified manifests.
     native_size_budget_bytes: int
 
 
@@ -107,15 +108,15 @@ def verify_payloads(directory: Path, expected: Compatibility) -> Manifest:
     return manifest
 
 
-def verify_native_payload(
+def verify_postgres_payload(
     directory: Path, expected: Compatibility, manifest_sha256: str
 ) -> Manifest:
-    """Check the native subset against the full verifier's independent digest."""
+    """Check the PostgreSQL subset against the full verifier's independent digest."""
     if {path.name for path in directory.iterdir()} != {
         "manifest.json",
         "postgres.dump",
     }:
-        raise ValueError("Unexpected files in native snapshot directory")
+        raise ValueError("Unexpected files in PostgreSQL snapshot directory")
     manifest = verify_manifest(directory, expected, manifest_sha256)
     check_payload(directory, manifest.payloads[1])
     return manifest
@@ -150,9 +151,9 @@ def read_manifest(
     check_compatibility(manifest.compatibility, expected)
     if [payload.name for payload in manifest.payloads] != list(PAYLOAD_NAMES):
         raise ValueError("Unexpected snapshot payload names")
-    budget = manifest.payloads[1].size_bytes + NATIVE_OVERHEAD_BYTES
+    budget = manifest.payloads[1].size_bytes + PACKAGE_OVERHEAD_BYTES
     if manifest.native_size_budget_bytes != budget or budget >= RELEASE_ASSET_LIMIT:
-        raise ValueError("Native package exceeds the GitHub Releases asset budget")
+        raise ValueError("Compose package exceeds the GitHub Releases asset budget")
     revision = hashlib.sha256(
         json.dumps(
             [manifest.mongo_hashes, manifest.sql_hashes], sort_keys=True
