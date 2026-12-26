@@ -6,6 +6,8 @@ if any(.labels[]; .name == "no-release") then
       {mode: "no-release", reason: $reasons[0]}
     else error("Specify one No-release reason in the PR body")
     end
+elif ((.body // "") | split("\n") | any(sub("\r$"; "") == "Release scope: software")) then
+  {mode: "software", reason: ""}
 else
   {mode: "release", reason: ""}
 end

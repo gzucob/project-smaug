@@ -38,6 +38,23 @@ jobs:
       - name: Match the merge to its approved candidate
         id: select
         run: bash scripts/quality/select_promotion.sh
+      - name: Publish verified software without changing the installer or Pages
+        if: steps.select.outputs.mode == 'software'
+        env:
+          VERSION: ${{ steps.select.outputs.version }}
+          CANDIDATE: ${{ steps.select.outputs.candidate }}
+          RUN: ${{ steps.select.outputs.run }}
+        run: |
+          digest=$(jq -er '.software | select(test("^[a-f0-9]{64}$"))' "$CANDIDATE")
+          attempt=$(jq -er .attempt "$CANDIDATE")
+          head=$(jq -er .head "$CANDIDATE")
+          cd "$RUNNER_TEMP"
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name "software-$attempt"
+          echo "$digest  smaug-runtime.json" | sha256sum --check
+          jq -e --arg version "$VERSION" --arg head "$head" \
+            '.manifest | fromjson | .version == $version and .commit == $head and has("software")' smaug-runtime.json
+          gh release create "$VERSION" smaug-runtime.json --repo "$GITHUB_REPOSITORY" \
+            --target "$head" --title "$VERSION" --generate-notes --latest=false
       - uses: actions/setup-node@v4
         if: steps.select.outputs.mode == 'release'
         with:

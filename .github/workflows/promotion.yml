@@ -37,7 +37,7 @@ jobs:
     needs: intent
     uses: ./.github/workflows/ci.yml
     with:
-      full: ${{ needs.intent.outputs.mode == 'release' }}
+      full: ${{ needs.intent.outputs.mode != 'no-release' }}
 
   approval:
     needs: [intent, regressions]
@@ -69,9 +69,64 @@ jobs:
       packages: write
     uses: ./.github/workflows/release-candidate.yml
 
+  software:
+    needs: [intent, regressions]
+    if: needs.intent.outputs.mode == 'software'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.asset.outputs.digest }}
+      version: ${{ steps.asset.outputs.version }}
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Bind the software to the validated develop tree
+        run: test "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse "$HEAD_SHA^{tree}")"
+      - uses: astral-sh/setup-uv@v6
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build pinned software images
+        run: |
+          for component in backend frontend; do
+            context=.
+            if [[ "$component" == frontend ]]; then context=frontend; fi
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$component"
+            docker buildx build --platform linux/amd64,linux/arm64 --push \
+              --build-arg "APPLICATION_COMMIT=$HEAD_SHA" --metadata-file "$RUNNER_TEMP/$component.json" \
+              -t "$image:sha-$HEAD_SHA" "$context"
+            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/$component.json")
+            echo "${component^^}=$image@$digest" >> "$GITHUB_ENV"
+          done
+      - name: Verify software without installer files
+        id: asset
+        run: |
+          version="$(date -u +%Y.%m.%d)-${HEAD_SHA:0:12}"
+          uv run --frozen python -m scripts.installer.build_software --output dist/software \
+            --version "$version" --commit "$HEAD_SHA" --backend "$BACKEND" --frontend "$FRONTEND"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum dist/software/smaug-runtime.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: software-${{ github.run_attempt }}
+          path: dist/software/smaug-runtime.json
+          if-no-files-found: error
+          retention-days: 7
+
   gate:
     name: Main promotion
-    needs: [intent, regressions, approval, packages]
+    needs: [intent, regressions, approval, packages, software]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     env:
@@ -80,7 +135,9 @@ jobs:
       REGRESSIONS: ${{ needs.regressions.result }}
       APPROVAL: ${{ needs.approval.result }}
       PACKAGES: ${{ needs.packages.result }}
-      VERSION: ${{ needs.packages.outputs.version }}
+      SOFTWARE: ${{ needs.software.result }}
+      SOFTWARE_DIGEST: ${{ needs.software.outputs.digest }}
+      VERSION: ${{ needs.packages.outputs.version || needs.software.outputs.version }}
       BACKEND: ${{ needs.packages.outputs.backend }}
       FRONTEND: ${{ needs.packages.outputs.frontend }}
       SNAPSHOT: ${{ vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
@@ -92,6 +149,7 @@ jobs:
           [[ "$INTENT" == success && "$REGRESSIONS" == success ]]
           case "$MODE" in
             release) [[ "$PACKAGES" == success && "$APPROVAL" == skipped ]] ;;
+            software) [[ "$SOFTWARE" == success && "$APPROVAL" == skipped && "$PACKAGES" == skipped ]] ;;
             no-release) [[ "$APPROVAL" == success && "$PACKAGES" == skipped ]] ;;
             *) exit 1 ;;
           esac
@@ -103,12 +161,13 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           reason=$(jq -c '.pull_request' "$GITHUB_EVENT_PATH" |
             jq -ce -f scripts/quality/promotion_intent.jq | jq -r '.reason')
-          jq -n --arg mode "$MODE" --arg tree "$tree" --arg tested "$GITHUB_SHA" \
+          if [[ "$MODE" == software ]]; then SNAPSHOT=''; fi
+          jq -n --arg software "$SOFTWARE_DIGEST" --arg mode "$MODE" --arg tree "$tree" --arg tested "$GITHUB_SHA" \
             --arg version "$VERSION" --arg backend "$BACKEND" --arg frontend "$FRONTEND" \
             --arg snapshot "$SNAPSHOT" --arg reason "$reason" \
             --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             --slurpfile event "$GITHUB_EVENT_PATH" \
-            '{mode:$mode, tree:$tree, tested:$tested, version:$version, backend:$backend,
+            '{software:$software, mode:$mode, tree:$tree, tested:$tested, version:$version, backend:$backend,
               frontend:$frontend, snapshot:$snapshot, reason:$reason, run:$run, attempt:$attempt,
               pr:$event[0].pull_request.number, head:$event[0].pull_request.head.sha,
               base:$event[0].pull_request.base.sha}' > "$RUNNER_TEMP/promotion.json"

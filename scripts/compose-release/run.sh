@@ -10,7 +10,7 @@ if ! command -v docker >/dev/null 2>&1; then
 fi
 echo "Checking files and Docker..."
 checksums() {
-  if [ "$mode" = update ]; then grep -v '  postgres.dump$' SHA256SUMS
+  if [ "$mode" = update ]; then grep -Ev '  (postgres\.dump|snapshot-manifest\.json|mongo-seed\.json|verify\.sql)$' SHA256SUMS
   else cat SHA256SUMS; fi
 }
 if command -v sha256sum >/dev/null 2>&1; then checksums | sha256sum -c -
@@ -79,7 +79,7 @@ runtime_action() {
     stop) runtime_compose stop "$@" ;;
     start) runtime_compose up -d --wait "$@" ;;
     migrate) runtime_compose run --rm --no-deps -T migrate ;;
-    check) runtime_compose run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade check ;;
+    check|recalculate) runtime_compose run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade "$action" ;;
     probe)
       runtime_compose run --rm --no-deps -T cli check-installation &&
       runtime_compose exec -T api python -m smaug.entrypoints.runtime_upgrade probe ;;
@@ -92,12 +92,21 @@ run_runtime() {
   scratch=$(mktemp -d)
   trap 'rm -f "$scratch/reply"; rmdir "$scratch"' EXIT
   mkfifo "$scratch/reply"
+  exec 4<&0
   compose run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade "$mode" "$edition" <"$scratch/reply" |
   (
     exec 3>"$scratch/reply"
     while read -r name step selected; do
       if [ "$name" = done ]; then exit 0; fi
-      if runtime_action "$name" "$step" "$selected" </dev/null; then
+      if [ "$name" = confirm ]; then
+        printf 'Update Smaug to %s? [y/N] ' "$step" >&2
+        answer=''
+        read -r answer <&4 || answer=''
+        case "$answer" in
+          y|Y|yes|s|S|sim) echo ok >&3 ;;
+          *) echo cancel >&3 ;;
+        esac
+      elif runtime_action "$name" "$step" "$selected" </dev/null; then
         echo ok >&3
       else
         echo failed >&3
@@ -123,17 +132,7 @@ edition=$(compose run --rm --no-deps -T prepare "$@") || {
   echo 'Preparation failed. Check the error above and run install again to resume; do not delete existing volumes.' >&2; exit 1;
 }
 case "$edition" in full|backend) ;; *) echo 'Invalid edition returned by preparation.' >&2; exit 1;; esac
-echo "Starting Smaug and waiting for the API..."
-if [ "$edition" = full ]; then
-  if ! compose --profile full up -d --wait api frontend; then
-    echo 'Could not start Smaug. Check Docker and free the configured API and web ports (8000 and 3000 by default), then retry.' >&2; exit 1
-  fi
-else
-  if ! compose up -d --wait api; then
-    echo 'Could not start Smaug. Check Docker and free the configured API port (8000 by default), then retry.' >&2; exit 1
-  fi
-fi
-compose run --rm --no-deps -T cli check-installation
+run_runtime
 if [ "$edition" = full ]; then
   url="http://localhost:${WEB_PORT:-3000}"
   echo "Smaug is ready at $url"
@@ -142,4 +141,4 @@ if [ "$edition" = full ]; then
 else
   echo "Smaug API is ready at http://localhost:${API_PORT:-8000}"
 fi
-echo "Follow updates with docker compose --project-name smaug-compose -f compose.yaml run --rm --no-deps cli refresh-status --watch"
+echo "Follow updates with docker compose --project-name smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch"

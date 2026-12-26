@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 
 class RuntimeSettings(BaseModel):
@@ -39,7 +39,37 @@ class RuntimeSettings(BaseModel):
         return compose
 
 
+class IncompatibleRuntimeError(ValueError):
+    """A verified release that cannot be applied to this installation."""
+
+
+class CalculationStep(BaseModel):
+    """One supported formula transition, ordered oldest to newest."""
+
+    previous: str = Field(min_length=1)
+    target: str = Field(min_length=1)
+    indicators: tuple[str, ...] = Field(min_length=1)
+
+
 class RuntimeContract(BaseModel):
+    transitions: tuple[CalculationStep, ...] = ()
+
+    def affected(self, previous: str) -> tuple[str, ...]:
+        """Resolve all required changes once, in dependency order."""
+        current = previous
+        affected: dict[str, None] = {}
+        for step in self.transitions:
+            if current == self.calculation_contract:
+                break
+            if step.previous == current:
+                affected.update(dict.fromkeys(step.indicators))
+                current = step.target
+        if current != self.calculation_contract:
+            raise IncompatibleRuntimeError(
+                "Incompatible runtime contract: calculation_contract"
+            )
+        return tuple(affected)
+
     postgres_major: int
     mongo_major: int
     postgres_image: str
@@ -53,7 +83,9 @@ class Manifest(BaseModel):
     version: str = Field(pattern=r"^\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}$")
     commit: str = Field(pattern=r"^[a-f0-9]{40}$")
     schema_revision: str = Field(alias="schema", pattern=r"^[a-zA-Z0-9_]+$")
-    snapshot: RuntimeContract
+    software: RuntimeContract = Field(
+        validation_alias=AliasChoices("software", "snapshot")
+    )
     files: dict[str, str]
     images: dict[str, str]
 
@@ -96,7 +128,7 @@ class Runtime(BaseModel):
             if not re.fullmatch(r"[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}", image):
                 raise ValueError("Unpinned runtime image")
             if name in ("postgres", "mongo") and image != getattr(
-                meta.snapshot, name + "_image"
+                meta.software, name + "_image"
             ):
                 raise ValueError("Database image mismatch")
         return self
@@ -116,12 +148,12 @@ class Runtime(BaseModel):
         if new.version == old.version and other.digest != self.digest:
             raise ValueError("Published version changed identity")
         if self.template() != other.template():
-            raise ValueError("Unsupported Compose layout change")
+            raise IncompatibleRuntimeError("Unsupported Compose layout change")
+        new.software.affected(old.software.calculation_contract)
         for key in (
             "postgres_major",
             "mongo_major",
             "source_parser",
-            "calculation_contract",
         ):
-            if getattr(old.snapshot, key) != getattr(new.snapshot, key):
-                raise ValueError(f"Incompatible runtime contract: {key}")
+            if getattr(old.software, key) != getattr(new.software, key):
+                raise IncompatibleRuntimeError(f"Incompatible runtime contract: {key}")

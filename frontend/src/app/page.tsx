@@ -6,7 +6,7 @@ import { FiBarChart2, FiTag, FiTrendingUp } from "react-icons/fi";
 import type { IconType } from "react-icons";
 import { CompanyExplorer } from "@/components/CompanyExplorer";
 import { VaultOffline } from "@/components/VaultOffline";
-import { fetchAnalysisSummaries, fetchDataRevision } from "@/lib/api";
+import { fetchAnalysisSummaries, fetchDataRevision, fetchSoftwareStatus } from "@/lib/api";
 import { money, pct, toNum } from "@/lib/format";
 import type { AnalysisSummary } from "@/lib/types";
 type SummaryIndicatorKey = keyof AnalysisSummary["indicators"];
@@ -17,6 +17,9 @@ export default async function HomePage() {
   return (
     <div className="page-container flex flex-col gap-8 sm:gap-12">
       <div className="pt-10 pb-4 sm:pt-16 sm:pb-6">
+        <Suspense fallback={null}>
+          <SoftwareNotice />
+        </Suspense>
         <BackgroundRefresh
           showProgress
           initialRevision={revision.ok ? revision.data.revision : null}
@@ -32,6 +35,27 @@ export default async function HomePage() {
         <Rankings />
       </Suspense>
     </div>
+  );
+}
+
+async function SoftwareNotice() {
+  const result = await fetchSoftwareStatus();
+  if (!result.ok || !result.data.installed) return null;
+  const { installed, available, pending } = result.data;
+  if (!pending && !available) return null;
+  return (
+    <aside role="status" className="panel mb-4 p-4 text-sm text-copy-400">
+      {pending ? (
+        <>Smaug {installed} · Verificação de versão pendente. Tentaremos novamente.</>
+      ) : (
+        <>
+          <strong>Smaug {available} disponível</strong> · Versão instalada {installed}.
+          Para confirmar a atualização, execute o script da pasta do Smaug
+          {" "}<code>update-windows.bat</code>, <code>update-macos.command</code>
+          {" "}ou <code>./update-linux.sh</code>.
+        </>
+      )}
+    </aside>
   );
 }
 
