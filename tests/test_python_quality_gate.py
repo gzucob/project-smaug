@@ -42,17 +42,15 @@ def test_quality_gate_always_cleans_its_disposable_databases(
 
 
 @pytest.mark.parametrize(
-    ("failed_script", "go_passed", "expected"),
+    ("failed_script", "expected"),
     [
-        ("", True, 0),
-        ("scripts/quality/python_gate.py", True, 1),
-        ("scripts/quality/js_coverage.mjs", True, 1),
-        ("", False, 1),
+        ("", 0),
+        ("scripts/quality/python_gate.py", 1),
+        ("scripts/quality/js_coverage.mjs", 1),
     ],
 )
 def test_push_requires_success_from_every_suite(
     failed_script: str,
-    go_passed: bool,
     expected: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -67,7 +65,6 @@ def test_push_requires_success_from_every_suite(
         return subprocess.CompletedProcess(command, int(failed_script in command))
 
     monkeypatch.setattr(pre_push.shutil, "which", lambda _: "npm")
-    monkeypatch.setattr(pre_push, "check_go", lambda: go_passed)
     monkeypatch.setattr(subprocess, "run", run)
 
     assert pre_push.main() == expected
@@ -77,38 +74,7 @@ def test_push_requires_success_from_every_suite(
         ["npm", "run", "build"],
         ["npm", "run", "build"],
         ["node", "scripts/quality/js_coverage.mjs"],
-        ["go", "vet", "./..."],
-        [sys.executable, "scripts/quality/verify_launchers.py"],
     ]
-
-
-@pytest.mark.parametrize(("test_status", "coverage_status"), [(0, 0), (0, 1), (1, 0)])
-def test_go_gate_checks_tests_before_coverage(
-    test_status: int, coverage_status: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def run(
-        command: list[str], *, cwd: Path, check: bool, **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        assert cwd == pre_push.INSTALLER
-        assert not check
-        if command[1] == "test":
-            assert "-coverpkg=./..." in command
-            return subprocess.CompletedProcess(command, test_status)
-        assert test_status == 0
-        assert command[:3] == ["go", "run", "./cmd/linecoverage"]
-        assert kwargs["input"] == "example/main.go\t/path/main.go\n"
-        return subprocess.CompletedProcess(command, coverage_status)
-
-    def inventory(command: list[str], *, cwd: Path, text: bool) -> str:
-        assert test_status == 0
-        assert cwd == pre_push.INSTALLER
-        assert text
-        assert command[:2] == ["go", "list"]
-        return "example/main.go\t/path/main.go\n"
-
-    monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(subprocess, "check_output", inventory)
-    assert pre_push.check_go() is (test_status == coverage_status == 0)
 
 
 def test_gate_reports_missing_npm(monkeypatch: pytest.MonkeyPatch) -> None:

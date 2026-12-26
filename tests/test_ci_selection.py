@@ -10,7 +10,7 @@ import yaml
 from scripts.quality import ci_selection
 from scripts.quality.ci_selection import JOBS, select, verify
 
-PACKAGE_JOBS = {"installer", "desktop-packages", "manager-source"}
+COMPOSE_JOBS = {"installer"}
 CONTRACT_JOBS = {"quality", "frontend", "installer"}
 
 
@@ -22,7 +22,7 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         (["docs/mcp.md"], {"generated-docs"}, False),
         (
             ["src/smaug/shared/setup_guide.md"],
-            {"generated-docs"} | PACKAGE_JOBS,
+            {"generated-docs"},
             False,
         ),
         (["src/smaug/ingestion/domain/repositories.py"], {"quality"}, False),
@@ -32,14 +32,18 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         (["scripts/quality/pre_push.py"], {"quality"}, False),
         (["frontend/src/components/TickerCard.tsx"], {"frontend"}, False),
         (["website/src/App.tsx"], {"website"}, False),
-        (["installer/gui_test.go"], {"manager", "manager-source"}, False),
-        (["installer/compose.yaml", "installer/images.json"], PACKAGE_JOBS, False),
+        (["installer/gui_test.go"], {"quality"}, False),
         (
-            ["installer/install.ps1"],
-            {"manager"} | PACKAGE_JOBS,
+            ["installer/compose.yaml", "installer/images.json"],
+            {"quality"} | COMPOSE_JOBS,
             False,
         ),
-        (["scripts/installer/package_desktop.py"], PACKAGE_JOBS, False),
+        (
+            ["installer/install.ps1"],
+            {"quality"},
+            False,
+        ),
+        (["scripts/installer/package_desktop.py"], {"quality"}, False),
         (["scripts/distribution_snapshot.py"], {"quality"}, False),
         (["scripts/installer/stage_snapshot.py"], {"quality"}, False),
         (["scripts/quality/stage_release.sh"], {"quality", "website"}, False),
@@ -68,16 +72,22 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         (["src/smaug/portfolio/domain/taxonomy.py"], CONTRACT_JOBS, True),
         (["frontend/src/lib/types.ts"], CONTRACT_JOBS, True),
         (["frontend/src/app/api/portfolio/[ticker]/route.ts"], CONTRACT_JOBS, True),
-        (["frontend/Dockerfile"], {"frontend"} | PACKAGE_JOBS, False),
-        (["Dockerfile"], {"quality"} | PACKAGE_JOBS, False),
-        (["scripts/code_digest.py"], {"quality"} | PACKAGE_JOBS, False),
+        (["frontend/Dockerfile"], {"frontend"} | COMPOSE_JOBS, False),
+        (["Dockerfile"], {"quality"} | COMPOSE_JOBS, False),
+        (["scripts/code_digest.py"], {"quality"} | COMPOSE_JOBS, False),
         (["scripts/compose-release/run.sh"], {"quality"}, False),
+        (["scripts/compose-release/compose.yaml"], {"quality"} | COMPOSE_JOBS, False),
+        (
+            ["scripts/installer/installation_regression.py"],
+            {"quality"} | COMPOSE_JOBS,
+            False,
+        ),
         (["docker-compose.yml"], {"quality", "frontend"}, False),
         ([".github/workflows/promotion.yml"], {"workflows"}, False),
         ([".github/workflows/test-installers.yml"], {"workflows"}, False),
         (
             [".github/workflows/release-candidate.yml"],
-            {"workflows"} | PACKAGE_JOBS,
+            {"quality", "workflows"},
             False,
         ),
         (["scripts/quality/promotion_intent.jq"], {"quality", "workflows"}, False),
@@ -103,8 +113,6 @@ def test_selected_jobs_for_develop_changes(
     assert {job for job in JOBS if selection[job] == "true"} == jobs
     assert (selection["browser"] == "true") is browser
     expected_runners = ["ubuntu-22.04"]
-    if "desktop-packages" in jobs:
-        expected_runners.append("ubuntu-22.04-arm")
     assert json.loads(selection["installer-runners"]) == expected_runners
 
 
@@ -115,7 +123,7 @@ def test_selected_jobs_for_develop_changes(
         (["test-installers.yml"], ["manual"]),
         (["test-installers.yml", "promotion.yml"], ["promotion", "manual"]),
         (["release-candidate.yml", "test-installers.yml"], []),
-        (["release-candidate.yml", "promotion.yml"], ["promotion"]),
+        (["release-candidate.yml", "promotion.yml"], []),
         (["ci.yml", "test-installers.yml", "promotion.yml"], []),
     ],
 )
@@ -250,3 +258,14 @@ def test_aggregate_cli_fails_when_a_required_check_is_skipped(
 
     monkeypatch.setattr(sys, "argv", ["ci_selection.py", "unknown"])
     assert ci_selection.main() == 2
+
+
+def test_develop_runs_compose_in_parallel_without_desktop_runners() -> None:
+    path = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+    jobs = yaml.safe_load(path.read_text())["jobs"]
+    assert set(jobs) == JOBS | {"changes", "regressions"}
+    assert set(jobs["regressions"]["needs"]) == JOBS | {"changes"}
+    assert jobs["installer"]["needs"] == "changes"
+    assert "macos-" not in path.read_text()
+    assert "windows-" not in path.read_text()
+    assert "setup-go" not in path.read_text()

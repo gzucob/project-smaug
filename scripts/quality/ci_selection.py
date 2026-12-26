@@ -12,10 +12,7 @@ JOBS = frozenset(
         "website",
         "generated-docs",
         "workflows",
-        "manager-source",
-        "manager",
         "installer",
-        "desktop-packages",
     }
 )
 # Include the owners of response fields and serialized values, even when the
@@ -62,7 +59,7 @@ GUIDE_FILES = frozenset(
 def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
     """Return job conditions, the installation matrix, and browser coverage."""
     required: set[str] = set()
-    package = full
+    compose = full
     browser = full
     if full:
         # The full pytest suite already checks the generated setup guides.
@@ -72,18 +69,16 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
     for path in paths:
         if path in GUIDE_FILES:
             required.add("generated-docs")
-            package |= path.startswith("src/")
         if path.lower().endswith((".md", ".rst", ".adoc")):
             continue
 
         if path in {".github/workflows/ci.yml", "scripts/quality/ci_selection.py"}:
             required.update(JOBS)
-            package = browser = True
+            compose = browser = True
         elif path.startswith(".github/workflows/"):
             required.add("workflows")
-            if path == ".github/workflows/release-candidate.yml":
-                package = True
             if path in {
+                ".github/workflows/release-candidate.yml",
                 ".github/workflows/release.yml",
                 ".github/workflows/prepared-snapshot.yml",
             }:
@@ -119,28 +114,24 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
         if path.startswith("website/"):
             required.add("website")
 
-        if path in {"installer/compose.yaml", "installer/images.json"}:
-            package = True
-        elif path.startswith("installer/") and not path.endswith("/.gitignore"):
-            required.add("manager")
-            package |= not (
-                path.endswith("_test.go")
-                or path.startswith(("installer/tests/", "installer/cmd/linecoverage/"))
-            )
-        if path == "scripts/quality/verify_launchers.py":
-            required.add("manager")
+        if path in {"installer/images.json", "scripts/compose-release/compose.yaml"}:
+            compose = True
+        if path.startswith(("installer/", "scripts/installer/")):
+            required.add("quality")
         if path == "scripts/quality/stage_release.sh":
             required.update(("quality", "website"))
         elif path in {
-            "scripts/installer/stage_snapshot.py",
             "scripts/distribution_snapshot.py",
         }:
             required.add("quality")
-        elif path.startswith("scripts/installer/") or path in {
+        elif path in {
+            "scripts/installer/ci-regression.sh",
+            "scripts/installer/installation_regression.py",
+            "scripts/installer/source_fixture.py",
             "frontend/Dockerfile",
             "frontend/.dockerignore",
         }:
-            package = True
+            compose = True
         if path in {
             "Dockerfile",
             ".dockerignore",
@@ -148,21 +139,15 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             "scripts/code_digest.py",
         }:
             required.add("quality")
-            package = True
+            compose = True
         if path in {"docker-compose.yml", ".env.example"}:
             required.update(("quality", "frontend"))
 
     if "quality" in required:
         # test_mcp_setup checks the generated sections against the source guide.
         required.discard("generated-docs")
-    if package:
-        required.update(("desktop-packages", "installer"))
-    if browser:
+    if compose or browser:
         required.add("installer")
-    if "manager" in required or "desktop-packages" in required:
-        required.add("manager-source")
-    # Quality runs all tests. Otherwise the installer job already covers
-    # test_installer_verifiers on its amd64 runner when packaging is selected.
     workflow_tests = []
     if "quality" not in required:
         if ".github/workflows/promotion.yml" in paths:
@@ -170,16 +155,13 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
                 "tests/test_release_promotion.py::"
                 "test_main_promotion_requires_the_selected_checks"
             )
-        if (
-            ".github/workflows/test-installers.yml" in paths
-            and "installer" not in required
-        ):
+        if ".github/workflows/test-installers.yml" in paths:
             workflow_tests.append(
                 "tests/test_installer_verifiers.py::"
                 "test_manual_installer_dispatch_uses_only_the_selected_targets"
             )
     runners = ["ubuntu-22.04"]
-    if package:
+    if full:
         runners.append("ubuntu-22.04-arm")
     return {
         **{job: str(job in required).lower() for job in sorted(JOBS)},

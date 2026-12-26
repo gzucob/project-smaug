@@ -344,17 +344,7 @@ def test_installation_regression_uses_the_installed_frontend_url(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="CI regressions run on Linux")
-@pytest.mark.parametrize(
-    ("machine", "packages", "arch", "desktop"),
-    [
-        ("x86_64", "true", "amd64", True),
-        ("aarch64", "true", "arm64", False),
-        ("x86_64", "false", "amd64", False),
-    ],
-)
-def test_ci_packages_only_the_runners_consumers(
-    tmp_path: Path, machine: str, packages: str, arch: str, desktop: bool
-) -> None:
+def test_ci_runs_compose_without_native_builds(tmp_path: Path) -> None:
     script = WORKFLOWS.parents[1] / "scripts/installer/ci-regression.sh"
     summary = tmp_path / "summary"
     docker_log = tmp_path / "docker"
@@ -365,17 +355,15 @@ docker() {
     echo "$*" >> "$DOCKER_LOG"
     [[ "$1 $2" != 'container inspect' ]]
 }
-uv() { echo "invocation $*"; }
-uname() { echo "$MACHINE"; }
+python3() { echo "invocation $*"; }
+
 """
         + script.read_text(),
         env={
             **os.environ,
             "GITHUB_SHA": "a" * 40,
-            "MACHINE": machine,
             "DOCKER_LOG": str(docker_log),
             "GITHUB_STEP_SUMMARY": str(summary),
-            "SMAUG_TEST_PACKAGES": packages,
         },
         capture_output=True,
         text=True,
@@ -397,22 +385,9 @@ uname() { echo "$MACHINE"; }
     assert "runner.arch" in image["cache-from"]
     assert image["cache-from"] in image["cache-to"]
     commands = docker_log.read_text().splitlines()
-    assert f"push {image['tags']}" in commands
-    assert not any(
-        cmd.startswith("build ") and image["tags"] in cmd for cmd in commands
-    )
-    assert all(call.startswith("invocation run --no-sync ") for call in calls)
-    assert calls[0].endswith(
-        f"--test-runtime --runtime-only --system linux --arch {arch}"
-    )
-    assert "installation_regression.py" in calls[-1]
-    targets = [line.split("--native-only ")[1] for line in calls[1:-1]]
-    expected = [f"--system linux --arch {arch}"] if packages == "true" else []
-    if desktop:
-        expected.extend(
-            f"--system {system} --arch {target}"
-            for system in ("windows", "darwin")
-            for target in ("amd64", "arm64")
-        )
-    assert targets == expected
+    assert image["tags"] == "smaug-frontend:ci"
+    assert len(commands) == 1
+    assert commands[0].startswith("build ")
+    assert "-t smaug-backend:ci" in commands[0]
+    assert calls == ["invocation scripts/installer/installation_regression.py"]
     assert "Installation regression took" in summary.read_text()

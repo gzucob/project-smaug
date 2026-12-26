@@ -65,7 +65,7 @@ temporary command cache such as `UV_CACHE_DIR=/tmp/project-smaug-uv-cache`.
 
 For front-end changes, also follow the gate in `frontend/AGENTS.md`.
 
-The local pre-push gate requires Docker, Go, Node.js 24 with npm, and uv.
+The local pre-push gate requires Docker, Node.js 24 with npm, and uv.
 Install dependencies with `npm ci` in `frontend`, `website`, and
 `scripts/quality`. Use Playwright Chromium for the browser regressions.
 Install it with `npx playwright install chromium` in `frontend`, or use the
@@ -79,8 +79,9 @@ All required tests must pass. Per-file coverage reports help identify gaps,
 including executable files the suites never load. Review whether each source
 file's main behavior has focused unit assertions.
 The Python suite starts isolated MongoDB and PostgreSQL services and cleans
-them up after the run. Go measures files compiled on the host's platform.
-Launcher regressions exercise the active platform's shell.
+them up after the run.
+Run the Compose regression on Linux AMD64 for affected PRs and include ARM64
+for full release validation.
 
 ## Commits, Push and Pull Requests
 
