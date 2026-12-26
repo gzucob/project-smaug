@@ -26,8 +26,8 @@ from smaug.shared.infrastructure.installation_postgres import (
 from smaug.shared.infrastructure.installation_prepare import prepare_databases
 from smaug.shared.infrastructure.upgrade_postgres import UpgradePostgres
 from smaug.shared.installation_state import (
-    Edition,
     InstallationError,
+    InstallationState,
     ReleaseBinding,
     installation_lock,
     load_state,
@@ -41,11 +41,11 @@ BINDING = ReleaseBinding(release=RELEASE, manifest_digest=MANIFEST_DIGEST)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Compose uses Linux flock")
-def test_reservation_persists_identity_and_edition_under_exclusive_lock(
+def test_reservation_persists_identity_under_exclusive_lock(
     tmp_path: Path,
 ) -> None:
     with installation_lock(tmp_path):
-        initial = reserve_installation(tmp_path, Edition.BACKEND, BINDING)
+        initial = reserve_installation(tmp_path, BINDING)
         with (
             pytest.raises(InstallationError, match="already running"),
             installation_lock(tmp_path),
@@ -53,9 +53,19 @@ def test_reservation_persists_identity_and_edition_under_exclusive_lock(
             pytest.fail("The competing installation acquired the lock")
     with installation_lock(tmp_path):
         assert load_state(tmp_path) == initial
-        assert reserve_installation(tmp_path, None, BINDING) == initial
-        with pytest.raises(InstallationError, match="backend"):
-            reserve_installation(tmp_path, Edition.FULL, BINDING)
+        assert reserve_installation(tmp_path, BINDING) == initial
+
+
+def test_new_installation_has_no_edition() -> None:
+    state = InstallationState.model_validate(
+        {
+            "phase": "reserved",
+            "installation_id": "12345678-1234-1234-1234-123456789abc",
+            "release": BINDING,
+        }
+    )
+    assert "edition" not in state.model_dump()
+    assert InstallationState.model_validate_json(state.model_dump_json()) == state
 
 
 def _postgres_tool(
@@ -219,7 +229,7 @@ async def test_installation_rolls_back_verification_and_resumes_after_commit(
         await client.close()
 
     with installation_lock(root) as lock:
-        initial = reserve_installation(root, Edition.BACKEND, BINDING)
+        initial = reserve_installation(root, BINDING)
         for occupied in ("SCHEMA unrelated", "TABLE public.unrelated (id integer)"):
             _postgres_tool("psql", settings.postgres_uri, "-c", f"CREATE {occupied}")
             with pytest.raises(InstallationError, match="unowned data"):
@@ -287,7 +297,6 @@ async def test_installation_rolls_back_verification_and_resumes_after_commit(
         assert ready is not None
         assert ready.phase == "ready"
         assert ready.installation_id == initial.installation_id
-        assert ready.edition == Edition.BACKEND
         assert (workspace / SEED_FILE).is_file()
         await prepare_databases(
             settings, package, root, ready, release, lock, register, check_existing=True

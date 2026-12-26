@@ -19,7 +19,6 @@ from smaug.shared.errors import SmaugError
 from smaug.shared.infrastructure.installation_prepare import prepare_databases
 from smaug.shared.installation_state import (
     INSTALLATION_ROOT,
-    Edition,
     InstallationError,
     InstallationState,
     ReleaseBinding,
@@ -56,7 +55,6 @@ async def _initialize_mirror(settings: Settings) -> None:
 
 
 def installation_status(
-    edition: Annotated[Edition | None, typer.Option()] = None,
     reserve: Annotated[bool, typer.Option()] = False,
 ) -> None:
     """Check the reserved or ready installation on its state volume."""
@@ -70,7 +68,7 @@ def installation_status(
                 release = ReleaseBinding(
                     release=verified.version, manifest_digest=verified.manifest_digest
                 )
-                state = reserve_installation(INSTALLATION_ROOT, edition, release)
+                state = reserve_installation(INSTALLATION_ROOT, release)
             else:
                 release = _package_identity()
                 state = load_state(INSTALLATION_ROOT)
@@ -80,14 +78,13 @@ def installation_status(
                 raise InstallationError(
                     "Use the original package for this installation."
                 )
-            state.require_edition(edition)
             if state.pending or state.active:
                 typer.echo("runtime")
                 return
             status = {
                 "reserved": "reserved",
                 "preparing": "pending",
-                "ready": state.edition,
+                "ready": "ready",
             }
             typer.echo(status[state.phase])
     except (SmaugError, OSError, ValueError) as exc:
@@ -96,7 +93,6 @@ def installation_status(
 
 
 def prepare_installation(
-    edition: Annotated[Edition | None, typer.Option()] = None,
     check_existing: Annotated[bool, typer.Option()] = False,
 ) -> None:
     """Verify and prepare or resume the local databases from the certified release."""
@@ -106,7 +102,6 @@ def prepare_installation(
             state = load_state(INSTALLATION_ROOT)
             if state is None:
                 raise InstallationError("The installation volumes have no reservation.")
-            state.require_edition(edition)
             release = validate_release(PACKAGE_ROOT)
             asyncio.run(
                 prepare_databases(
@@ -120,7 +115,7 @@ def prepare_installation(
                     check_existing=check_existing,
                 )
             )
-            typer.echo(state.edition)
+            typer.echo("ready")
     except (
         SmaugError,
         OSError,

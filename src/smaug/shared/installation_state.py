@@ -6,7 +6,6 @@ import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from enum import StrEnum
 from pathlib import Path
 from typing import BinaryIO, Literal, Self
 from uuid import UUID, uuid4
@@ -21,11 +20,6 @@ INSTALLATION_ROOT = Path("/data/installation")
 
 class InstallationError(SmaugError):
     """Preparation cannot safely continue."""
-
-
-class Edition(StrEnum):
-    FULL = "full"
-    BACKEND = "backend"
 
 
 class ReleaseBinding(BaseModel):
@@ -57,7 +51,6 @@ class InstallationState(BaseModel):
     previous: Runtime | None = None
     pending: PendingUpgrade | None = None
     installation_id: UUID
-    edition: Edition
     phase: Literal["reserved", "preparing", "ready"]
     release: ReleaseBinding
     postgres_identity: str | None = Field(default=None, pattern=r"^\d+:\d+$")
@@ -67,12 +60,6 @@ class InstallationState(BaseModel):
         if (self.postgres_identity is None) != (self.phase == "reserved"):
             raise ValueError("Invalid installation phase and target binding")
         return self
-
-    def require_edition(self, requested: Edition | None) -> None:
-        if requested is not None and requested != self.edition:
-            raise InstallationError(
-                f"This installation is {self.edition}; rerun with that edition."
-            )
 
 
 @contextmanager
@@ -115,17 +102,13 @@ def save_state(root: Path, state: InstallationState) -> None:
     fsync_directory(root)
 
 
-def reserve_installation(
-    root: Path, edition: Edition | None, release: ReleaseBinding
-) -> InstallationState:
+def reserve_installation(root: Path, release: ReleaseBinding) -> InstallationState:
     state = load_state(root)
     if state is None:
         state = InstallationState(
             phase="reserved",
-            edition=edition or Edition.FULL,
             installation_id=uuid4(),
             release=release,
         )
         save_state(root, state)
-    state.require_edition(edition)
     return state

@@ -87,7 +87,6 @@ services:
     entrypoint: [smaug, prepare-installation]
   frontend:
     image: ${SMAUG_FRONTEND_IMAGE:?manifest required}
-    profiles: [full]
     restart: unless-stopped
     environment:
       SMAUG_API_BASE: http://api:8000

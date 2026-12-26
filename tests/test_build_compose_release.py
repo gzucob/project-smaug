@@ -104,7 +104,10 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
             assert zipped.getinfo(name).external_attr >> 16 & 0o111
             assert b"\r\n" not in zipped.read(name)
         assert b"IS DISTINCT FROM 'abcd'" in zipped.read("verify.sql")
-        assert b"--profile full" in zipped.read("run.sh")
+        assert b"profiles: [full]" not in zipped.read("compose.yaml")
+        assert b"set -- api frontend" in zipped.read("run.sh")
+        assert b"--edition" not in zipped.read("run.sh")
+        assert b"--edition" not in zipped.read("run.ps1")
         assert BACKEND.encode() in zipped.read("compose.yaml")
         assert b"SMAUG_BACKEND_IMAGE" not in zipped.read("compose.yaml")
     (snapshot / "postgres.dump").write_bytes(b"altered")
@@ -229,36 +232,52 @@ def test_windows_launcher_reserves_and_resumes_safely(
         'echo %* | findstr /c:"config --images" >nul && echo backend-image\r\n'
         'if "%1"=="run" if defined ONLY_STATE echo %SMAUG_TEST_STATUS%\r\n'
         'if "%1"=="run" if not defined ONLY_STATE if defined EXISTING '
-        "echo %SMAUG_TEST_EDITION%\r\n"
+        "echo ready\r\n"
         'if "%1"=="run" if not defined ONLY_STATE if not defined EXISTING '
         "echo reserved\r\n"
-        'echo %* | findstr /c:"-T prepare" >nul && echo %SMAUG_TEST_EDITION%\r\n'
+        'echo %* | findstr /c:"-T prepare" >nul && echo ready\r\n'
         'echo %* | findstr /c:"up -d --wait api" >nul '
         "&& if defined PORTFAIL exit /b 1\r\n"
         'echo %* | findstr /c:"cli check-installation" >nul '
         "&& if defined PROBEFAIL exit /b 1\r\n"
         "exit /b 0\r\n"
         ":upgrade\r\n"
-        "echo candidate validate backend\r\nset /p response=\r\n"
+        "echo candidate validate\r\nset /p response=\r\n"
         'if not "%response%"=="ok" exit /b 1\r\n'
-        "echo trial start backend\r\nset /p response=\r\n"
+        "echo trial start\r\nset /p response=\r\n"
         'if not "%response%"=="ok" exit /b 1\r\n'
-        "echo trial probe backend\r\nset /p response=\r\n"
+        "echo trial probe\r\nset /p response=\r\n"
         'if not "%response%"=="ok" exit /b 1\r\n'
         "echo done\r\nexit /b 0\r\n",
         encoding="ascii",
     )
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("SMAUG_TEST_COMMANDS", str(commands))
-    monkeypatch.setenv("SMAUG_TEST_EDITION", "backend")
-    install = ["cmd", "/c", str(stage / "install-windows.bat"), "backend"]
+    install = ["cmd", "/c", str(stage / "install-windows.bat")]
+    for retired in ("backend", "full"):
+        assert (
+            subprocess.run(
+                [*install, retired], cwd=stage, capture_output=True
+            ).returncode
+            != 0
+        )
+    assert not commands.exists()
+    # Stub the browser in the test process without altering the packaged launcher.
+    install = [
+        "powershell.exe",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        "function global:Start-Process { param($url) }; & ./run.ps1 install",
+    ]
     result = subprocess.run(install, cwd=stage, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     calls = commands.read_text(encoding="utf-8")
-    assert "installation-status --reserve --edition backend" in calls
-    assert "-T prepare --edition backend" in calls
+    assert "installation-status --reserve" in calls
+    assert "-T prepare" in calls
     assert "-T cli check-installation" in calls
-    assert "frontend" not in calls
+    assert "api frontend" in calls
     commands.unlink()
     monkeypatch.setenv("STOPPED", "1")
     stopped = subprocess.run(install, cwd=stage, capture_output=True, text=True)
@@ -296,7 +315,7 @@ def test_windows_launcher_reserves_and_resumes_safely(
     assert resumed.returncode == 0, resumed.stdout + resumed.stderr
     assert "installation-status --reserve" in commands.read_text()
     commands.unlink()
-    monkeypatch.setenv("SMAUG_TEST_STATUS", "backend")
+    monkeypatch.setenv("SMAUG_TEST_STATUS", "ready")
     assert subprocess.run(install, cwd=stage, capture_output=True).returncode != 0
     assert "up -d" not in commands.read_text()
     commands.unlink()
@@ -310,7 +329,7 @@ def test_windows_launcher_reserves_and_resumes_safely(
     assert "runtime_upgrade update" in calls
     assert "pull --policy missing mongo postgres api" in calls
     assert "runtime_upgrade probe" in calls
-    assert "frontend" not in calls
+    assert "api frontend" in calls
     commands.unlink()
     monkeypatch.setenv("PORTFAIL", "1")
     failed = subprocess.run(update, cwd=stage, capture_output=True, text=True)
@@ -318,7 +337,6 @@ def test_windows_launcher_reserves_and_resumes_safely(
     assert "Upgrade interrupted" in failed.stderr
     monkeypatch.delenv("PORTFAIL")
     commands.unlink()
-    monkeypatch.setenv("SMAUG_TEST_EDITION", "full")
     browser = tmp_path / "browser.txt"
     monkeypatch.setenv("SMAUG_TEST_BROWSER", str(browser))
     command = (
@@ -387,25 +405,37 @@ def test_posix_launcher_reserves_and_resumes_safely(
         '  "volume inspect"*) [ -z "${UNKNOWN:-}" ] || exit 1;;\n'
         '  *"config --images"*) echo backend-image;;\n'
         '  *"runtime_upgrade update"*|*"runtime_upgrade install"*) '
-        'echo "candidate validate backend"; '
+        'echo "candidate validate"; '
         'read -r reply && [ "$reply" = ok ] || exit 1; '
-        'echo "trial probe backend"; read -r reply && [ "$reply" = ok ] || exit 1; '
+        'echo "trial probe"; read -r reply && [ "$reply" = ok ] || exit 1; '
         "echo done;;\n"
-        "  run*) echo backend;;\n"
-        '  *"-T prepare"*) echo backend;;\n'
+        "  run*) echo ready;;\n"
+        '  *"-T prepare"*) echo ready;;\n'
         "esac\n"
     )
+    for name in ("open", "xdg-open"):
+        opener = tmp_path / name
+        opener.write_text("#!/bin/sh\nexit 0\n")
+        opener.chmod(0o755)
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("SMAUG_TEST_COMMANDS", str(commands))
-    install = ["sh", str(stage / "install-linux.sh"), "backend"]
+    install = ["sh", str(stage / "install-linux.sh")]
+    for retired in ("backend", "full"):
+        assert (
+            subprocess.run(
+                [*install, retired], cwd=stage, capture_output=True
+            ).returncode
+            != 0
+        )
+    assert not commands.exists()
     result = subprocess.run(install, cwd=stage, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     calls = commands.read_text()
-    assert "installation-status --reserve --edition backend" in calls
-    assert "-T prepare --edition backend" in calls
+    assert "installation-status --reserve" in calls
+    assert "-T prepare" in calls
     assert "-T cli check-installation" in calls
-    assert "frontend" not in calls
+    assert "api frontend" in calls
     commands.unlink()
     monkeypatch.setenv("EXISTING", "1")
     update = ["sh", str(stage / "update-linux.sh")]
@@ -417,7 +447,7 @@ def test_posix_launcher_reserves_and_resumes_safely(
     assert "runtime_upgrade update" in calls
     assert "pull --policy missing mongo postgres api" in calls
     assert "runtime_upgrade probe" in calls
-    assert "frontend" not in calls
+    assert "api frontend" in calls
     commands.unlink()
     monkeypatch.setenv("UNKNOWN", "1")
     assert subprocess.run(update, cwd=stage, capture_output=True).returncode != 0

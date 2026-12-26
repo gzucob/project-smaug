@@ -71,7 +71,7 @@ else
   cat > "$stage/release-notes.md" <<EOF
 Smaug for Docker Compose on Windows, macOS and Linux. Validated candidate $tested.
 
-Download smaug-compose-$VERSION.zip and extract it. Start Docker and run the install script for your operating system with full or backend. Keep the folder for future updates. The ZIP includes PostgreSQL data. MongoDB is retrieved separately in the background.
+Download smaug-compose-$VERSION.zip and extract it. Start Docker and run the install script for your operating system. Keep the folder for future updates. The ZIP includes PostgreSQL data. MongoDB is retrieved separately in the background.
 EOF
   gh release create "$VERSION" --draft --target "$GITHUB_SHA" \
     --title "Smaug $VERSION" --notes-file "$stage/release-notes.md"
