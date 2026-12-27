@@ -1,36 +1,55 @@
-"""Run the local pre-push quality gate."""
+"""Run the local pre-push quality gate in disposable containers."""
 
-import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+NODE_IMAGE = "smaug-quality-node:26.15.1"
 
 
 def main() -> int:
-    """Require successful suites and report per-file coverage for review."""
-    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
-    if npm is None:
-        print("Install Node.js 24 with npm to run the pre-push gate.")
+    """Require successful Python and JavaScript checks without host Node."""
+    docker = shutil.which("docker")
+    if docker is None:
+        print("Install Docker to run the pre-push gate.")
         return 1
-    commands = [
-        (
-            ROOT,
-            [sys.executable, "scripts/quality/python_gate.py", "--coverage"],
-        ),
-        (ROOT / "frontend", [npm, "run", "typecheck"]),
-        (ROOT / "frontend", [npm, "run", "build"]),
-        (ROOT / "website", [npm, "run", "build"]),
-        (ROOT, ["node", "scripts/quality/js_coverage.mjs"]),
-    ]
-    failed = False
-    for directory, command in commands:
-        result = subprocess.run(command, cwd=directory, check=False)
-        if result.returncode:
-            failed = True
-    return int(failed)
+    python = subprocess.run(
+        [sys.executable, "scripts/quality/python_gate.py", "--coverage"],
+        cwd=ROOT,
+        check=False,
+    )
+    build = subprocess.run(
+        [
+            docker,
+            "build",
+            "--file",
+            "scripts/quality/node.Dockerfile",
+            "--tag",
+            NODE_IMAGE,
+            ".",
+        ],
+        cwd=ROOT,
+        check=False,
+    )
+    if build.returncode:
+        return 1
+    javascript = subprocess.run(
+        [
+            docker,
+            "run",
+            "--rm",
+            "--mount",
+            f"type=bind,source={ROOT},target=/source,readonly",
+            NODE_IMAGE,
+            "sh",
+            "/source/scripts/quality/node_gate.sh",
+        ],
+        cwd=ROOT,
+        check=False,
+    )
+    return int(bool(python.returncode or javascript.returncode))
 
 
 if __name__ == "__main__":

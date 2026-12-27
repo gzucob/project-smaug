@@ -9,7 +9,7 @@ the API stays read-only is about *indicators*, and that boundary is untouched.
 
 ## Stack
 
-- **Next.js 15** (App Router, Server Components by default) · **React 19** ·
+- **Next.js 16** (App Router, Server Components by default) · **React 19** ·
   **Tailwind CSS v4** · **TypeScript 5**.
 - Tailwind v4 is **CSS-first**: there is no `tailwind.config`. All design
   tokens live in `@theme` inside `src/app/globals.css`; the PostCSS plugin is
@@ -244,8 +244,8 @@ animation.
 
 ## Dev workflow & quality gate
 
-- The local pre-push gate requires **`npm run typecheck`** and
-  **`npm run build`** to pass.
+- The local pre-push gate runs **`npm run typecheck`** and **`npm run build`**
+  in Docker using Node.js 26.15.1; no host Node installation is required.
 - **Never run `npm run build` while `npm run dev` is running.** Both write
   `.next/`; the build clobbers the dev server's chunks and yields
   `MODULE_NOT_FOUND` / HTTP 500. Stop the dev server first (or delete `.next`

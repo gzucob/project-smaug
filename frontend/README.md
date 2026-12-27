@@ -1,6 +1,6 @@
 # Frontend do Smaug
 
-Interface web da aplicação: Next.js 15, React 19, Tailwind CSS v4 e TypeScript.
+Interface web da aplicação: Next.js 16, React 19, Tailwind CSS v4 e TypeScript.
 Consulta as análises persistidas pela API; não calcula indicadores financeiros.
 
 Para instalar o Smaug, use o [guia de instalação](../docs/installation.md).
@@ -9,24 +9,21 @@ Para preparar os bancos e iniciar a API pelo código, consulte o
 
 ## Executar pelo código
 
-Dentro de `frontend/`, com a API em execução:
+Na raiz do repositório, com a API em execução:
 
 ```bash
-cp .env.example .env.local
-npm ci
-npm run dev
+docker compose -p project-smaug-local up -d --build frontend
 ```
 
-Acesse <http://localhost:3000>. A variável `NEXT_PUBLIC_API_BASE` em `.env.local`
-aponta para a API; o padrão é `http://localhost:8000`.
+Acesse <http://localhost:3000>. O Compose conecta o frontend à API pelo nome
+`backend` na rede Docker.
 
 ## Verificar alterações
 
 ```bash
-npm run typecheck
-npm run build
+uv run --frozen python scripts/quality/pre_push.py
 ```
 
-Pare o servidor de desenvolvimento antes do build, pois ambos usam `.next/`.
+O gate executa as verificações JavaScript em um container descartável.
 As regras de componentes, dados e identidade visual estão em [AGENTS.md](AGENTS.md).
 O site de downloads fica em `website/`, separado desta aplicação.

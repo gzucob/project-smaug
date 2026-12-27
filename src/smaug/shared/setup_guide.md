@@ -64,7 +64,10 @@ o comando de atualização e mantenha os volumes para permitir a recuperação.
 ## MCP
 
 O MCP consulta a API local diretamente. Você pode usar o MCP sem abrir o painel no navegador.
-Inicie os serviços do Smaug e configure um servidor de transporte stdio no seu cliente. Use `docker`
+Inicie os serviços do Smaug e o container MCP com
+`docker compose -p smaug-compose -f .smaug/active.yaml up -d mcp` na pasta da instalação.
+Para desligá-lo, use `docker compose -p smaug-compose -f .smaug/active.yaml stop mcp`.
+Configure um servidor de transporte stdio no seu cliente. Use `docker`
 como executável e substitua o caminho abaixo pelo caminho absoluto do arquivo
 `.smaug/active.yaml` da instalação. No Windows use barras normais no JSON,
 por exemplo `C:/Smaug/.smaug/active.yaml`.
@@ -74,15 +77,16 @@ por exemplo `C:/Smaug/.smaug/active.yaml`.
   "mcpServers": {
     "smaug": {
       "command": "docker",
-      "args": ["compose", "-p", "smaug-compose", "-f", "/caminho/Smaug/.smaug/active.yaml", "run", "--rm", "--no-deps", "-T", "mcp"]
+      "args": ["compose", "-p", "smaug-compose", "-f", "/caminho/Smaug/.smaug/active.yaml", "exec", "-T", "mcp", "smaug-mcp"]
     }
   }
 }
 ```
 
 Para testar na pasta da instalação, execute
-`docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps -T mcp`.
-O processo aguarda mensagens do cliente pela entrada padrão.
+`docker compose -p smaug-compose -f .smaug/active.yaml exec -T mcp smaug-mcp`.
+O processo aguarda mensagens do cliente pela entrada padrão; cada conexão executa
+seu próprio processo no container ativo.
 
 ### Ferramentas disponíveis
 
