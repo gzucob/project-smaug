@@ -131,4 +131,4 @@ $port = if ($env:WEB_PORT) { $env:WEB_PORT } else { '3000' }
 $url = "http://localhost:$port"
 Write-Host "Smaug is ready at $url"
 try { Start-Process $url } catch { Write-Warning "Open $url in your browser." }
-Write-Host "Follow updates with docker compose --project-name smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch"
+Write-Host "Follow updates with docker compose --project-name smaug-compose -f app/.smaug/active.yaml run --rm --no-deps cli refresh-status --watch"

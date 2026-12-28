@@ -28,6 +28,8 @@ def test_manual_dispatch_builds_one_compose_package() -> None:
     stage = (WORKFLOWS.parents[1] / "scripts/quality/stage_release.sh").read_text()
     assert "name: installer-compose" in workflow
     assert "--name installer-compose" in stage
+    # GitHub wraps every other artifact in a second ZIP.
+    assert "archive: false" in workflow
 
 
 def test_installation_regression_uses_the_installed_frontend_url(

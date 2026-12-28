@@ -11,12 +11,12 @@ PostgreSQL para as análises. O painel usa Next.js.
 O MCP consulta a API local.
 
 ```text
-docker compose -p smaug-compose -f .smaug/active.yaml ps
-docker compose -p smaug-compose -f .smaug/active.yaml logs api
-docker compose -p smaug-compose -f .smaug/active.yaml stop api frontend mongo postgres
+docker compose -p smaug-compose -f app/.smaug/active.yaml ps
+docker compose -p smaug-compose -f app/.smaug/active.yaml logs api
+docker compose -p smaug-compose -f app/.smaug/active.yaml stop api frontend mongo postgres
 ```
 
-Use esses comandos na pasta extraída. Para portas personalizadas, defina
+Use esses comandos na pasta `smaug-compose-VERSÃO`. Para portas personalizadas, defina
 `API_PORT` e `WEB_PORT` antes da instalação inicial. Preserve os volumes e
 o diretório `.smaug`. Consulte o [guia de instalação](installation.md)
 para iniciar, retomar e atualizar o Smaug.
@@ -78,10 +78,10 @@ uv run smaug formulas pe_basic --json
 ```
 
 Na pasta da instalação, execute os comandos da CLI com o serviço `cli`.
-Por exemplo, use `docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps cli doctor --all`.
+Por exemplo, use `docker compose -p smaug-compose -f app/.smaug/active.yaml run --rm --no-deps cli doctor --all`.
 
 Depois de migrar uma instalação que já tem análises, execute
-`docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps cli publish-sections` para preencher dividendos e composição acionária a
+`docker compose -p smaug-compose -f app/.smaug/active.yaml run --rm --no-deps cli publish-sections` para preencher dividendos e composição acionária a
 partir do espelho local. No checkout, use `uv run smaug publish-sections`.
 O comando pode ser executado novamente. Snapshots novos já incluem essas seções.
 O `sync-updates` publica alterações de registros brutos e decisões de validação
@@ -138,8 +138,9 @@ descartáveis. Com o gate verde, instale o hook versionado com
 ## Distribuição com Docker Compose
 
 O workflow manual **Build Compose ZIP for testing** usa um snapshot publicado
-e gera o artefato `installer-compose` em `develop`. Ele usa tags de teste
-para as imagens e preserva as releases e o Pages. A validação restaura
+e gera em `develop` o mesmo ZIP de uma release. O link para baixá-lo fica no
+resumo da execução; o artefato `installer-compose` serve à promoção. O workflow
+usa tags de teste para as imagens e preserva as releases e o Pages. A validação restaura
 o PostgreSQL no Linux AMD64 e ARM64 com a sincronização automática desativada.
 O [guia do pacote](compose-release.md) descreve o build e os testes.
 
