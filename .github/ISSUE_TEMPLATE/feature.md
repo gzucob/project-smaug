@@ -5,8 +5,8 @@ title: "[NAMESPACE-NN] "
 labels: ["type: feature"]
 ---
 
-## Contexto
+## Context
 
-## Melhoria / Correção
+## Improvement / Fix
 
-## Notas de implementação
+## Implementation Notes (optional)

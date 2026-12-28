@@ -1,15 +1,15 @@
-## Contexto
-<!-- Por que essa mudança importa? -->
+## Context
+<!-- Why does this change matter? -->
 
-## Mudança
-<!-- O que muda? Descreva o resultado esperado, não a implementação. -->
+## Change
+<!-- What changes? Describe the outcome, not the implementation. -->
 
-## Testes
-<!-- Como foi verificado? (ruff, mypy, pytest, verificação manual) -->
+## Tests
+<!-- How was it verified? (ruff, mypy, pytest, manual check) -->
 
 ## Checklist
-- [ ] `uv run ruff check .` e `uv run mypy src` passam (ou verde no CI)
-- [ ] `uv run pytest` passa
-- [ ] Sem segredos no diff
+- [ ] `uv run ruff check .` e `uv run mypy src` pass (or green in CI)
+- [ ] `uv run pytest` passes
+- [ ] No secrets in the diff
 
 Closes #

@@ -13,7 +13,8 @@ PostgreSQL, served by a read API. Both phases are already implemented (see
 - Phase 2 (analysis, derived data): PostgreSQL + SQLAlchemy + Alembic
   (migrations in `alembic/versions/`). The calculation trigger is CLI
   (`smaug.analyze`); FastAPI (`smaug.entrypoints.api`) serves already-persisted
-  results — it's a read API, not a write one.
+  results. It also stores favorite tickers and, with `AUTO_PRICE_REFRESH`,
+  schedules the CLI update worker; it never calculates in a request.
 - Price source for Phase 2 — B3's own published series
   (`COTAHIST_A{year}.ZIP`, free and unauthenticated). B3 publishes the
   price **as traded** while the share counts are restated onto the current base;
@@ -155,5 +156,6 @@ Details in `src/smaug/AGENTS.md`.
 - Don't put calculation/indicator logic in the `ingestion` context — that's
   `analysis`'s job (ingestion stays a raw mirror, with no interpretation).
 - Don't turn the API (`entrypoints/api.py`) into a write surface —
-  calculation and persistence remain exclusive to the `analyze` command (CLI).
+  calculation and its persistence remain exclusive to the CLI. The favorite
+  toggle is the only write route.
 - Code, commits, and PRs in English.

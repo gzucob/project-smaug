@@ -15,9 +15,9 @@ each other's internals directly.
 |---|---|
 | `ingestion` | Faithful, uninterpreted mirror of CVM/B3 raw data into MongoDB |
 | `analysis` | Derives financials, computes indicators and persists to PostgreSQL |
-| `portfolio` | Static ticker, sector and CVM-code lookup; no persistence |
+| `portfolio` | Ticker identity, B3 taxonomy and the persisted favorite tickers |
 | `shared` | Configuration, database connections, events, logging and errors |
-| `entrypoints` | Typer CLI and read-only FastAPI composition roots |
+| `entrypoints` | Typer CLI, FastAPI and MCP composition roots |
 
 The layer hierarchy is:
 
