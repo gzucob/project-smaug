@@ -11,7 +11,10 @@ from smaug.ingestion.domain.ports import (
     RawDataSource,
     RawFetchResult,
 )
-from smaug.ingestion.infrastructure.cvm_capital import CvmCapitalSource
+from smaug.ingestion.infrastructure.cvm_capital import (
+    PAID_IN_CAPITAL,
+    CvmCapitalSource,
+)
 from smaug.shared.artifacts import SourceArtifact
 from smaug.shared.errors import SourceMalformedError
 
@@ -302,7 +305,12 @@ class AuditedCapitalSubclassSource:
         target = self._targets.get(ticker)
         if target is None:
             raise SourceMalformedError(f"ticker {ticker} is outside #303 manifest")
-        rows = await self._source.fetch(ticker, module)
+        # The #303 audit counted paid-in rows only; parser v3 also mirrors the rest.
+        rows = [
+            row
+            for row in await self._source.fetch(ticker, module)
+            if row.payload.get("capital_type", PAID_IN_CAPITAL) == PAID_IN_CAPITAL
+        ]
         self._validate_group(target, rows)
         selected = [row for row in rows if self._matches(target, row.payload)]
         if len(selected) != 1:

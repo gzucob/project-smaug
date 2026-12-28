@@ -1,5 +1,6 @@
 """Guardrails for the bounded CAPITAL parser-v2 replay in issue #306."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -64,6 +65,17 @@ def _row(*, children: object) -> RawFetchResult:
 async def test_source_returns_only_the_exact_audited_parent_and_children() -> None:
     row = _row(children=[{"share_class": "Preferencial Classe A", "shares": 10}])
     source = AuditedCapitalSubclassSource(_Source((row,)), (_target(),))
+
+    assert await source.fetch("TEST5", "CAPITAL") == [row]
+
+
+async def test_source_ignores_capital_rows_the_audit_did_not_count() -> None:
+    row = _row(children=[{"share_class": "Preferencial Classe A", "shares": 10}])
+    issued = _row(children=[])
+    issued = replace(
+        issued, payload={**issued.payload, "capital_type": "Capital Emitido"}
+    )
+    source = AuditedCapitalSubclassSource(_Source((issued, row)), (_target(),))
 
     assert await source.fetch("TEST5", "CAPITAL") == [row]
 

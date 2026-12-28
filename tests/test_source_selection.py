@@ -140,7 +140,8 @@ def test_every_configured_parser_has_a_stable_name_and_version() -> None:
     assert {identity.name: identity.version for identity in identities} == {
         "cvm.statements.csv": 2,
         # Version 2 joins FRE's capital-by-class child rows for PNA/PNB (#72).
-        "cvm.capital.csv": 2,
+        # Version 3 mirrors issued and subscribed capital beside paid-in.
+        "cvm.capital.csv": 3,
         "cvm.treasury.csv": 1,
         "cvm.free-float.csv": 1,
         "cvm.shareholder-position.csv": 1,

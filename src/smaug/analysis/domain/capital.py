@@ -66,6 +66,37 @@ def filed_scale(
     return scale
 
 
+# How far apart two filings of the same share base may sit. Buybacks cancelled
+# between the two dates move a count by a few percent (MBRF3: 1.2% to 3.3%), while
+# the smallest common bonus, 10%, moves it by 9% — past this bound the filings may
+# straddle a corporate action and neither can vouch for the other.
+_SAME_BASE_TOLERANCE = Decimal("0.05")
+
+
+def statement_matches(filed_total: Decimal, statement_total: Decimal | None) -> bool:
+    """Whether a statement files ``filed_total``, up to its own rounding.
+
+    A total adds two class lines, so it may miss by one filed unit for each.
+    """
+    scale = filed_scale(filed_total, statement_total)
+    return (
+        scale is not None
+        and statement_total is not None
+        and abs(filed_total - statement_total * scale) <= 2 * scale
+    )
+
+
+def same_base_scale(
+    filed_total: Decimal, statement_total: Decimal | None
+) -> Decimal | None:
+    """The statement's scale, when both filings count the same share base."""
+    scale = filed_scale(filed_total, statement_total)
+    if scale is None or statement_total is None:
+        return None
+    gap = abs(filed_total - statement_total * scale)
+    return scale if gap <= filed_total * _SAME_BASE_TOLERANCE else None
+
+
 def outstanding_counts(
     issued: ShareCounts, composition: CapitalComposition | None
 ) -> ShareCounts | None:

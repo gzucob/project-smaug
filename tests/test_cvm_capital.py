@@ -1,4 +1,4 @@
-"""CvmCapitalSource: mirrors the paid-in capital row from CVM's yearly FRE zip."""
+"""CvmCapitalSource: mirrors the filed capital rows from CVM's yearly FRE zip."""
 
 import csv
 import io
@@ -120,12 +120,16 @@ def _source(cache_dir: Path, **kwargs: object) -> CvmCapitalSource:
     )
 
 
-async def test_fetch_mirrors_the_paid_in_share_counts(tmp_path: Path) -> None:
+async def test_fetch_mirrors_every_capital_type_that_counts_shares(
+    tmp_path: Path,
+) -> None:
     _write_zip(
         tmp_path / "fre_cia_aberta_2025.zip",
         [
-            # Issued/subscribed carry different counts and must be ignored.
             _row(_PETRO, version="1", capital_type="Capital Emitido", total="999"),
+            _row(_PETRO, version="1", capital_type="Capital Subscrito", total="998"),
+            # A ceiling on future issuance, not a count of shares.
+            _row(_PETRO, version="1", capital_type="Capital Autorizado", total="9"),
             _row(
                 _PETRO,
                 version="1",
@@ -138,9 +142,13 @@ async def test_fetch_mirrors_the_paid_in_share_counts(tmp_path: Path) -> None:
 
     results = await _source(tmp_path).fetch("PETR4", CAPITAL_MODULE)
 
-    assert len(results) == 1
-    payload = results[0].payload
-    assert payload["capital_type"] == "Capital Integralizado"
+    by_type = {result.payload["capital_type"]: result.payload for result in results}
+    assert {kind: row["total_shares"] for kind, row in by_type.items()} == {
+        "Capital Emitido": 999,
+        "Capital Subscrito": 998,
+        "Capital Integralizado": 12888732761,
+    }
+    payload = by_type["Capital Integralizado"]
     assert payload["common_shares"] == 7442231382
     assert payload["preferred_shares"] == 5446501379
     assert payload["total_shares"] == 12888732761
