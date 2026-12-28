@@ -33,6 +33,11 @@ execute `sh update-macos.command`.
 
 ### Windows
 
+Depois de conferir o SHA-256, clique com o botão direito no ZIP, abra
+**Propriedades**, marque **Desbloquear** e confirme. Sem isso, o Controle
+Inteligente de Aplicativos (Smart App Control) pode bloquear o instalador. Não é
+preciso desativar essa proteção.
+
 Clique com o botão direito no ZIP e escolha **Extrair Tudo**. Abrir o instalador
 dentro da janela do ZIP não funciona, porque o Windows extrai só aquele arquivo.
 Na pasta extraída, execute `install-windows.bat`. Para atualizar o software,
