@@ -81,7 +81,6 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             if path in {
                 ".github/workflows/release-candidate.yml",
                 ".github/workflows/release.yml",
-                ".github/workflows/prepared-snapshot.yml",
             }:
                 required.add("quality")
             if path == ".github/workflows/release.yml":

@@ -107,14 +107,14 @@ jq -e --slurpfile manifest "$stage/manifest.json" \
   '(.manifest | fromjson) == $manifest[0]' "$runtime/smaug-runtime.json" >/dev/null
 unzip -p "$zip" compose.yaml > "$stage/compose.yaml"
 jq -ej .compose "$runtime/smaug-runtime.json" | cmp - "$stage/compose.yaml"
-mongo="$stage/mongo"
-gh run download "$CANDIDATE_RUN" --name installer-mongo-snapshot --dir "$mongo"
-[[ -s "$mongo/smaug-mongo.archive.xz.sha256" ]]
-unzip -p "$zip" mongo-seed.json | jq -e --arg version "$VERSION" \
-  --arg digest "$(cut -d' ' -f1 "$mongo/smaug-mongo.archive.xz.sha256")" \
-  '.release == $version and .payload.sha256 == $digest' >/dev/null
+# Installed copies download the MongoDB archive from the snapshot's own release.
+unzip -p "$zip" mongo-seed.json > "$stage/seed.json"
+snapshot=$(jq -er .snapshot "$CANDIDATE")
+gh api "$repo/releases/tags/$snapshot" | jq -e --slurpfile seed "$stage/seed.json" '
+  .draft == false and .tag_name == $seed[0].release and any(.assets[];
+    .name == "smaug-mongo.archive.xz" and .size == $seed[0].payload.size_bytes
+    and .digest == "sha256:" + $seed[0].payload.sha256)' >/dev/null
 upload_verified "$runtime"
-upload_verified "$mongo"
 
 (
   cd website

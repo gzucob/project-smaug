@@ -19,6 +19,7 @@ from tests.test_distribution_snapshot import snapshot as snapshot_tools
 
 VERSION = "2026.12.24-aaaaaaaaaaaa"
 COMMIT = "a" * 40
+SNAPSHOT_TAG = "2026.12.20-dddddddddddd"
 BACKEND = "registry/backend@sha256:" + "b" * 64
 FRONTEND = "registry/frontend@sha256:" + "c" * 64
 
@@ -57,7 +58,7 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
     inspected = []
     monkeypatch.setattr(release, "validate_image", inspected.append)
     archive = release.build_package(
-        snapshot, tmp_path / "out", VERSION, COMMIT, BACKEND, FRONTEND
+        snapshot, tmp_path / "out", VERSION, COMMIT, BACKEND, FRONTEND, SNAPSHOT_TAG
     )
     assert len(inspected) == 4
     assert archive.with_name(archive.name + ".sha256").read_text().split()[
@@ -85,6 +86,7 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
             json.loads(zipped.read("mongo-seed.json"))["payload"]
             == metadata["payloads"][0]
         )
+        assert json.loads(zipped.read("mongo-seed.json"))["release"] == SNAPSHOT_TAG
         manifest = json.loads(zipped.read("release-manifest.json"))
         runtime = json.loads((archive.parent / "smaug-runtime.json").read_bytes())
         assert runtime == {
@@ -113,12 +115,24 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
     (snapshot / "postgres.dump").write_bytes(b"altered")
     with pytest.raises(ValueError, match="Staged PostgreSQL"):
         release.build_package(
-            snapshot, tmp_path / "bad-dump", VERSION, COMMIT, BACKEND, FRONTEND
+            snapshot,
+            tmp_path / "bad-dump",
+            VERSION,
+            COMMIT,
+            BACKEND,
+            FRONTEND,
+            SNAPSHOT_TAG,
         )
     (snapshot / "manifest.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="Staged snapshot manifest"):
         release.build_package(
-            snapshot, tmp_path / "bad-manifest", VERSION, COMMIT, BACKEND, FRONTEND
+            snapshot,
+            tmp_path / "bad-manifest",
+            VERSION,
+            COMMIT,
+            BACKEND,
+            FRONTEND,
+            SNAPSHOT_TAG,
         )
 
 
@@ -160,7 +174,7 @@ def test_snapshot_rejection_precedes_package_creation(
     monkeypatch.setattr(release, "snapshot_contract", reject)
     with pytest.raises(ValueError, match="incompatible manifest"):
         release.build_package(
-            tmp_path, tmp_path / "out", VERSION, COMMIT, BACKEND, FRONTEND
+            tmp_path, tmp_path / "out", VERSION, COMMIT, BACKEND, FRONTEND, SNAPSHOT_TAG
         )
     assert not (tmp_path / "out").exists()
 
@@ -180,7 +194,13 @@ def test_corrupt_paired_mongo_is_rejected_by_snapshot_verifier(
     monkeypatch.setattr(release, "snapshot_contract", verify)
     with pytest.raises(ValueError, match="Payload (size|checksum) mismatch"):
         release.build_package(
-            directory, tmp_path / "out", VERSION, COMMIT, BACKEND, FRONTEND
+            directory,
+            tmp_path / "out",
+            VERSION,
+            COMMIT,
+            BACKEND,
+            FRONTEND,
+            SNAPSHOT_TAG,
         )
     assert not (tmp_path / "out").exists()
 

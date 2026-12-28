@@ -8,7 +8,7 @@ reference. The installed machine does not need Git, Python, Go, Node, or Buildx.
 
 Build the runtime image and release from identical sources (LF in CI). The
 verifier hashes the runtime files byte for byte. Building requires Buildx for
-registry inspection. Supply the full certified snapshot directory and the
+registry inspection. Supply the certified snapshot directory and the
 published multi-platform backend and frontend image references, pinned by
 index digest. The builder verifies both payloads against the certified manifest,
 checks compatibility with the checkout, inspects all four image indexes for Linux
@@ -20,18 +20,18 @@ on the same GitHub release for updates to work. The builder does not publish it.
 ```sh
 uv run --frozen python -m scripts.installer.build_compose_release \
   --snapshot /path/to/certified-snapshot --output /path/to/output \
+  --snapshot-tag 2026.12.28-1a52f5b5b328 \
   --version 2026.12.24-0123456789ab --commit 0123456789abcdef0123456789abcdef01234567 \
   --backend registry.example/backend@sha256:REPLACE_WITH_REAL_INDEX_DIGEST \
   --frontend registry.example/frontend@sha256:REPLACE_WITH_REAL_INDEX_DIGEST
 ```
 
-Compatible approved snapshots retain their original producer digest and may be
-reused across releases. See [export instructions](snapshot-export.md). The separate paired
-Mongo archive must be published as `smaug-mongo.archive.xz` before automatic mirror
-synchronization can finish. By default it is fetched from the candidate release.
-Pass `--mongo-release VERSION` when that certified archive already exists under
-another release. This builder does not publish it. Its certified size and hash are
-included in the package seed.
+Compatible snapshots retain their original producer digest and may be reused
+across releases. See the [certification and publication
+guide](snapshot-export.md). `--snapshot-tag` names the published snapshot that
+hosts the paired `smaug-mongo.archive.xz`. Automatic mirror synchronization
+downloads it from there. Its certified size and hash are included in the package
+seed.
 
 ## Install and update
 

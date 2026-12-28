@@ -11,8 +11,7 @@ export function createManifest(release, { draft = false } = {}) {
   const assets = {};
   const prefix = `${githubURL}/releases/download/${release.tag_name}/`;
   const name = installerName(release.tag_name);
-  const mongo = 'smaug-mongo.archive.xz';
-  for (const filename of [name, `${name}.sha256`, mongo, `${mongo}.sha256`, 'smaug-runtime.json', 'smaug-runtime.json.sha256']) {
+  for (const filename of [name, `${name}.sha256`, 'smaug-runtime.json', 'smaug-runtime.json.sha256']) {
     const matches = release.assets?.filter((asset) => asset.name === filename) ?? [];
     const asset = matches[0];
     if (matches.length !== 1 || asset.state !== 'uploaded' || !(asset.size > 0) ||

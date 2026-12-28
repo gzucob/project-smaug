@@ -137,14 +137,14 @@ descartáveis. Com o gate verde, instale o hook versionado com
 
 ## Distribuição com Docker Compose
 
-O workflow manual **Build Compose ZIP for testing** usa um snapshot certificado
+O workflow manual **Build Compose ZIP for testing** usa um snapshot publicado
 e gera o artefato `installer-compose` em `develop`. Ele usa tags de teste
 para as imagens e preserva as releases e o Pages. A validação restaura
 o PostgreSQL no Linux AMD64 e ARM64 com a sincronização automática desativada.
 O [guia do pacote](compose-release.md) descreve o build e os testes.
 
-A promoção completa usa o mesmo ZIP, o arquivo do MongoDB em separado,
-o manifesto de execução e os respectivos checksums. Para publicar somente
+A promoção completa usa o mesmo ZIP, o manifesto de execução e os respectivos
+checksums. O arquivo do MongoDB continua na pré-release do snapshot. Para publicar somente
 software, use `Release scope: software` na promoção. Essa opção gera
 `smaug-runtime.json` sem snapshot e mantém o site e o instalador existentes.
 
@@ -180,8 +180,8 @@ workflow de publicação prepara os metadados da release antes do build.
    execução atual. Use esse caminho na primeira promoção do fluxo novo.
 4. Aguarde `Main promotion` no PR e faça merge com um merge commit. No fluxo
    com publicação, `Main promotion` também exige as regressões completas e a
-   validação do ZIP Compose com o snapshot certificado indicado por
-   `SMAUG_PREPARED_SNAPSHOT_RUN_ID`.
+   validação do ZIP Compose com o snapshot publicado indicado por
+   `SMAUG_SNAPSHOT_TAG`. Veja como [gerar e publicar um snapshot](snapshot-export.md).
 5. Acompanhe **Publish validated release** no commit de merge. Em `no-release`,
    confira que a identificação do candidato passou e que os jobs de ativação e
    Pages ficaram como `skipped`. Em uma publicação, confira a verificação da
