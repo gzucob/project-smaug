@@ -22,7 +22,9 @@ $checksums | ForEach-Object {
     } finally { $stream.Dispose() }
     if ($hash -ne $parts[0]) { throw "Checksum mismatch: $($parts[1])" }
 }
-try { Invoke-Docker info 2>$null | Out-Null }
+# Windows PowerShell 5.1 turns redirected native stderr into a fatal error, so a
+# Docker warning would fail these checks. Leave stderr alone; trust the exit code.
+try { Invoke-Docker info | Out-Null }
 catch { throw 'Docker is not running or inaccessible. Start Docker Desktop and retry.' }
 try { Invoke-Docker compose version | Out-Null }
 catch { throw 'Docker Compose is missing. Install Docker Desktop with Compose and retry.' }
@@ -43,7 +45,7 @@ if ($existing.Count -eq 0) {
     catch { throw 'Could not inspect installation state. Preserve the volume and check the error above.' }
     if ($status -ne 'reserved') { throw 'Installation databases are missing. Preserve the volume and restore the missing data before retrying.' }
 } else {
-    try { Invoke-Docker volume inspect smaug-compose_installation 2>$null | Out-Null }
+    try { Invoke-Docker volume inspect smaug-compose_installation | Out-Null }
     catch { throw 'Unrecognized installation volumes. Preserve them and resolve ownership before retrying.' }
     try { $status = Status-Run }
     catch { throw 'Could not inspect installation state. Check the error above; if another installation is running, wait and retry. Preserve the volumes.' }
@@ -51,7 +53,7 @@ if ($existing.Count -eq 0) {
 if ($status -notin @('ready', 'reserved', 'pending','runtime')) { throw 'Unrecognized installation state.' }
 if ($Mode -eq 'update' -and $status -in @('reserved', 'pending')) { throw 'Installation is incomplete. Run install to resume.' }
 if ($status -ne 'reserved') {
-    try { Invoke-Docker volume inspect smaug-compose_mongo-data smaug-compose_postgres-data 2>$null | Out-Null }
+    try { Invoke-Docker volume inspect smaug-compose_mongo-data smaug-compose_postgres-data | Out-Null }
     catch { throw 'Installation databases are missing. Preserve the volumes and restore the missing data before retrying.' }
 }
 function Invoke-RuntimeAction($Name, $Step) {

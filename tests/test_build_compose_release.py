@@ -262,7 +262,9 @@ def test_windows_launcher_reserves_and_resumes_safely(
     commands = tmp_path / "commands.txt"
     docker = tmp_path / "docker.cmd"
     docker.write_text(
+        # A healthy daemon may still warn; stderr alone must not stop the launcher.
         '@echo off\r\necho %*>>"%SMAUG_TEST_COMMANDS%"\r\n'
+        "echo WARNING: fixture daemon warning 1>&2\r\n"
         'echo %* | findstr /c:"runtime_upgrade update" '
         '/c:"runtime_upgrade install" >nul && goto upgrade\r\n'
         'if "%1 %2"=="volume ls" if defined EXISTING '
@@ -332,6 +334,7 @@ def test_windows_launcher_reserves_and_resumes_safely(
     stopped = subprocess.run(install, cwd=stage, capture_output=True, text=True)
     assert stopped.returncode != 0
     assert "Start Docker" in stopped.stderr
+    assert "fixture daemon warning" in stopped.stderr
     assert "up -d" not in commands.read_text()
     monkeypatch.delenv("STOPPED")
     commands.unlink()
