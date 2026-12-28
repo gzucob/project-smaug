@@ -87,6 +87,7 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
             "SHA256SUMS",
         } <= names
         assert "mongo.archive.xz" not in names
+        assert "schema.txt" not in names
         assert "unexpected.txt" not in names
         assert (
             json.loads(zipped.read(app + "mongo-seed.json"))["payload"]
@@ -117,6 +118,9 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
         ):
             assert zipped.getinfo(name).external_attr >> 16 & 0o111
             assert b"\r\n" not in zipped.read(name)
+        for name in ("install-windows.bat", "update-windows.bat"):
+            batch = zipped.read(folder + name)
+            assert batch.count(b"\n") == batch.count(b"\r\n") > 0
         assert b"IS DISTINCT FROM 'abcd'" in zipped.read(app + "verify.sql")
         assert b"profiles: [full]" not in zipped.read(app + "compose.yaml")
         assert b"set -- api frontend" in zipped.read(app + "run.sh")
@@ -235,6 +239,21 @@ def _launcher_fixture(stage: Path) -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows launcher regression")
+@pytest.mark.parametrize("mode", ["install", "update"])
+def test_windows_launcher_explains_a_lone_extraction(tmp_path: Path, mode: str) -> None:
+    launcher = tmp_path / f"{mode}-windows.bat"
+    shutil.copyfile(release.ASSETS / launcher.name, launcher)
+    result = subprocess.run(
+        ["cmd", "/c", str(launcher)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "Extract the whole ZIP first" in result.stdout
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows launcher regression")
 def test_windows_launcher_reserves_and_resumes_safely(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -283,7 +302,10 @@ def test_windows_launcher_reserves_and_resumes_safely(
     for retired in ("backend", "full"):
         assert (
             subprocess.run(
-                [*install, retired], cwd=stage, capture_output=True
+                [*install, retired],
+                cwd=stage,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
             ).returncode
             != 0
         )
@@ -349,7 +371,13 @@ def test_windows_launcher_reserves_and_resumes_safely(
     monkeypatch.delenv("ONLY_STATE")
     update = ["cmd", "/c", str(stage.parent / "update-windows.bat")]
     (stage / "snapshot-manifest.json").unlink()
-    result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
+    result = subprocess.run(
+        update,
+        cwd=stage,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
     (stage / "snapshot-manifest.json").write_text("fixture")
     assert result.returncode == 0, result.stdout + result.stderr
     calls = commands.read_text()
@@ -359,7 +387,13 @@ def test_windows_launcher_reserves_and_resumes_safely(
     assert "api frontend" in calls
     commands.unlink()
     monkeypatch.setenv("PORTFAIL", "1")
-    failed = subprocess.run(update, cwd=stage, capture_output=True, text=True)
+    failed = subprocess.run(
+        update,
+        cwd=stage,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
     assert failed.returncode != 0
     assert "Upgrade interrupted" in failed.stderr
     monkeypatch.delenv("PORTFAIL")
@@ -406,7 +440,12 @@ def test_windows_launcher_reserves_and_resumes_safely(
     assert browser.read_text().strip() == "http://localhost:3000"
     commands.unlink()
     monkeypatch.setenv("UNKNOWN", "1")
-    assert subprocess.run(update, cwd=stage, capture_output=True).returncode != 0
+    assert (
+        subprocess.run(
+            update, cwd=stage, stdin=subprocess.DEVNULL, capture_output=True
+        ).returncode
+        != 0
+    )
     assert "up -d" not in commands.read_text()
     commands.unlink()
     (stage / "postgres.dump").write_bytes(b"modified")
@@ -451,7 +490,10 @@ def test_posix_launcher_reserves_and_resumes_safely(
     for retired in ("backend", "full"):
         assert (
             subprocess.run(
-                [*install, retired], cwd=stage, capture_output=True
+                [*install, retired],
+                cwd=stage,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
             ).returncode
             != 0
         )
@@ -467,7 +509,13 @@ def test_posix_launcher_reserves_and_resumes_safely(
     monkeypatch.setenv("EXISTING", "1")
     update = ["sh", str(stage.parent / "update-linux.sh")]
     (stage / "snapshot-manifest.json").unlink()
-    result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
+    result = subprocess.run(
+        update,
+        cwd=stage,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
     (stage / "snapshot-manifest.json").write_text("fixture")
     assert result.returncode == 0, result.stdout + result.stderr
     calls = commands.read_text()
@@ -477,7 +525,12 @@ def test_posix_launcher_reserves_and_resumes_safely(
     assert "api frontend" in calls
     commands.unlink()
     monkeypatch.setenv("UNKNOWN", "1")
-    assert subprocess.run(update, cwd=stage, capture_output=True).returncode != 0
+    assert (
+        subprocess.run(
+            update, cwd=stage, stdin=subprocess.DEVNULL, capture_output=True
+        ).returncode
+        != 0
+    )
     assert "up -d" not in commands.read_text()
     commands.unlink()
     (stage / "postgres.dump").write_bytes(b"modified")

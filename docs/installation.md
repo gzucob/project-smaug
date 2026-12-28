@@ -33,8 +33,10 @@ execute `sh update-macos.command`.
 
 ### Windows
 
-No PowerShell, execute `.\install-windows.bat`. Para atualizar o
-software, execute `.\update-windows.bat`.
+Clique com o botão direito no ZIP e escolha **Extrair Tudo**. Abrir o instalador
+dentro da janela do ZIP não funciona, porque o Windows extrai só aquele arquivo.
+Na pasta extraída, execute `install-windows.bat`. Para atualizar o software,
+execute `update-windows.bat`.
 
 ### Retomar instalação
 

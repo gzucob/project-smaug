@@ -71,6 +71,11 @@ async def probe_mcp() -> None:
             raise InstallationError("MCP cannot read analyses")
 
 
+def read_reply() -> str:
+    """Windows PowerShell sends a byte order mark first on a UTF-8 console."""
+    return input().strip("\ufeff\r\n ")
+
+
 def main(mode: str) -> None:
     if mode == "recalculate":
         asyncio.run(apply_calculations(Path("/input")))
@@ -91,12 +96,12 @@ def main(mode: str) -> None:
 
         def host(name: str, action: str) -> None:
             print(name, action, flush=True)
-            if input().rstrip("\r") != "ok":
+            if read_reply() != "ok":
                 raise InstallationError(f"Compose failed: {name} {action}")
 
         def confirm(version: str) -> bool:
             print("confirm", version, flush=True)
-            return input().strip() == "ok"
+            return read_reply() == "ok"
 
         pg = UpgradePostgres(
             settings.postgres_uri, INSTALLATION_ROOT, state.installation_id

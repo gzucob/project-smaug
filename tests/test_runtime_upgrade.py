@@ -372,3 +372,11 @@ def test_software_build_without_installer_payloads(
     assert "snapshot" not in json.loads(asset.manifest)
     assert asset.metadata.software.code_sha256 == build_software.code_digest()
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("line", ["ok", "ok\r", "\ufeffok\r"])
+def test_launcher_replies_survive_the_console_encoding(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    monkeypatch.setattr("builtins.input", lambda: line)
+    assert launcher.read_reply() == "ok"

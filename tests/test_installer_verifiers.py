@@ -153,3 +153,19 @@ def test_registry_login_ends_before_packaging(
     ]
     assert login < min(pushes)
     assert max(pushes) < logout < package
+
+
+def test_a_test_run_offers_a_single_download() -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
+    build = jobs["build"]
+    uploads = [
+        step
+        for step in build["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    (test_upload,) = [s for s in uploads if s["if"] == "inputs.test_only"]
+    assert test_upload["with"]["archive"] is False
+    assert test_upload["with"]["path"].endswith(".zip")
+    others = [s for s in uploads if s is not test_upload]
+    assert [s["if"] for s in others] == ["${{ !inputs.test_only }}"]
+    assert build["env"]["DOCKER_BUILD_RECORD_UPLOAD"] == "false"
