@@ -16,8 +16,9 @@ aguarde a inicialização. No Linux também é possível usar Docker Engine com 
 plugin Docker Compose. Confira com `docker compose version`.
 
 Baixe o ZIP no [site do Smaug](https://gzucob.github.io/project-smaug/).
-Confira o SHA-256, extraia todo o conteúdo e abra um terminal na pasta extraída.
-Guarde a pasta, inclusive o diretório oculto `.smaug`, para as próximas execuções.
+Confira o SHA-256, extraia todo o conteúdo e abra um terminal na pasta
+`smaug-compose-VERSÃO`, onde estão os instaladores. Guarde a pasta inteira para as
+próximas execuções. A subpasta `app` contém os arquivos internos do Smaug.
 
 ### Linux e WSL
 
@@ -48,7 +49,7 @@ O Smaug fica disponível após restaurar e validar o PostgreSQL. Em segundo plan
 o Smaug baixa o arquivo do MongoDB na primeira sincronização, restaura os dados
 brutos e consulta CVM e B3, inclusive COTAHIST. As análises anteriores continuam
 disponíveis até a publicação dos novos resultados. Acompanhe pelo terminal com
-`docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch`.
+`docker compose -p smaug-compose -f app/.smaug/active.yaml run --rm --no-deps cli refresh-status --watch`.
 
 ### Atualização do software
 

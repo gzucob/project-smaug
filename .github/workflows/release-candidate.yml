@@ -126,6 +126,21 @@ jobs:
           retention-days: 7
           if-no-files-found: error
           overwrite: true
+      # Testers get the same single ZIP a release offers, not a ZIP inside another.
+      - uses: actions/upload-artifact@v7
+        if: inputs.test_only
+        id: download
+        with:
+          path: dist/compose/smaug-compose-*.zip
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+      - name: Link the ZIP to test
+        if: inputs.test_only
+        env:
+          ZIP_URL: ${{ steps.download.outputs.artifact-url }}
+        run: echo "[Download the ZIP to test]($ZIP_URL)" >> "$GITHUB_STEP_SUMMARY"
 
   verify:
     needs: build
@@ -151,13 +166,13 @@ jobs:
           jq -n --arg plugins "$HOME/.docker/cli-plugins" '{cliPluginsExtraDirs: [$plugins]}' > "$DOCKER_CONFIG/config.json"
           unset DOCKER_AUTH_CONFIG GH_TOKEN GITHUB_TOKEN
           sha256sum --strict --check *.sha256
-          unzip -q "smaug-compose-$VERSION.zip" -d bundle
-          cd bundle
-          sha256sum --strict --check SHA256SUMS
-          test ! -e mongo.archive.xz
+          unzip -q "smaug-compose-$VERSION.zip"
+          cd "smaug-compose-$VERSION"
+          (cd app && sha256sum --strict --check SHA256SUMS)
+          test ! -e app/mongo.archive.xz
           test -z "$(docker volume ls -q --filter 'name=^smaug-compose_')"
-          trap 'docker compose -p smaug-compose -f compose.yaml --profile tools down -v' EXIT
-          docker compose -p smaug-compose -f compose.yaml pull --policy always mongo postgres api frontend
+          trap 'docker compose -p smaug-compose -f app/compose.yaml --profile tools down -v' EXIT
+          docker compose -p smaug-compose -f app/compose.yaml pull --policy always mongo postgres api frontend
           sh install-linux.sh
           curl -fsS http://localhost:8000/ready | jq -e '.data == "prepared"'
           curl -fsS http://localhost:3000/ -o /dev/null

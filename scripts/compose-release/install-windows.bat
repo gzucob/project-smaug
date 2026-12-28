@@ -1,3 +1,3 @@
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0run.ps1" install %*
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\run.ps1" install %*
 exit /b %errorlevel%

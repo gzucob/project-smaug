@@ -1,3 +1,3 @@
 #!/bin/sh
 cd "$(dirname "$0")"
-exec sh ./run.sh update "$@"
+exec sh ./app/run.sh update "$@"

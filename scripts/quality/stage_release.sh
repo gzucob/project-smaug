@@ -97,18 +97,19 @@ upload_verified() (
 runtime="$stage/compose"
 gh run download "$CANDIDATE_RUN" --name installer-compose --dir "$runtime"
 zip="$runtime/smaug-compose-$VERSION.zip"
+package="smaug-compose-$VERSION/app"
 [[ -s "$zip.sha256" && -s "$runtime/smaug-runtime.json.sha256" ]]
-unzip -p "$zip" release-manifest.json > "$stage/manifest.json"
+unzip -p "$zip" "$package/release-manifest.json" > "$stage/manifest.json"
 jq -e --slurpfile record "$CANDIDATE" '
   .version == $record[0].version and .commit == $record[0].head
   and .images.backend == $record[0].backend and .images.frontend == $record[0].frontend
   and .snapshot != null' "$stage/manifest.json" >/dev/null
 jq -e --slurpfile manifest "$stage/manifest.json" \
   '(.manifest | fromjson) == $manifest[0]' "$runtime/smaug-runtime.json" >/dev/null
-unzip -p "$zip" compose.yaml > "$stage/compose.yaml"
+unzip -p "$zip" "$package/compose.yaml" > "$stage/compose.yaml"
 jq -ej .compose "$runtime/smaug-runtime.json" | cmp - "$stage/compose.yaml"
 # Installed copies download the MongoDB archive from the snapshot's own release.
-unzip -p "$zip" mongo-seed.json > "$stage/seed.json"
+unzip -p "$zip" "$package/mongo-seed.json" > "$stage/seed.json"
 snapshot=$(jq -er .snapshot "$CANDIDATE")
 gh api "$repo/releases/tags/$snapshot" | jq -e --slurpfile seed "$stage/seed.json" '
   .draft == false and .tag_name == $seed[0].release and any(.assets[];

@@ -65,14 +65,21 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
         0
     ] == release.sha256(archive)
     with zipfile.ZipFile(archive) as zipped:
-        names = set(zipped.namelist())
-        assert {
+        folder = f"smaug-compose-{VERSION}/"
+        app = folder + "app/"
+        launchers = {
             "install-windows.bat",
             "install-macos.command",
             "install-linux.sh",
             "update-windows.bat",
             "update-macos.command",
             "update-linux.sh",
+        }
+        assert {n for n in zipped.namelist() if not n.startswith(app)} == {
+            folder + name for name in launchers | {"LICENSE"}
+        }
+        names = {n.removeprefix(app) for n in zipped.namelist() if n.startswith(app)}
+        assert {
             "postgres.dump",
             "snapshot-manifest.json",
             "release-manifest.json",
@@ -81,37 +88,42 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
         } <= names
         assert "mongo.archive.xz" not in names
         assert "unexpected.txt" not in names
-        assert "LICENSE" in names
         assert (
-            json.loads(zipped.read("mongo-seed.json"))["payload"]
+            json.loads(zipped.read(app + "mongo-seed.json"))["payload"]
             == metadata["payloads"][0]
         )
-        assert json.loads(zipped.read("mongo-seed.json"))["release"] == SNAPSHOT_TAG
-        manifest = json.loads(zipped.read("release-manifest.json"))
+        assert (
+            json.loads(zipped.read(app + "mongo-seed.json"))["release"] == SNAPSHOT_TAG
+        )
+        manifest = json.loads(zipped.read(app + "release-manifest.json"))
         runtime = json.loads((archive.parent / "smaug-runtime.json").read_bytes())
         assert runtime == {
-            "manifest": zipped.read("release-manifest.json").decode(),
-            "compose": zipped.read("compose.yaml").decode(),
+            "manifest": zipped.read(app + "release-manifest.json").decode(),
+            "compose": zipped.read(app + "compose.yaml").decode(),
         }
         assert manifest["snapshot"] == contract
         assert manifest["files"] == {
-            name: hashlib.sha256(zipped.read(name)).hexdigest()
+            name: hashlib.sha256(zipped.read(app + name)).hexdigest()
             for name in names - {"release-manifest.json", "SHA256SUMS"}
         }
-        assert set(zipped.read("SHA256SUMS").decode().splitlines()) == {
-            f"{hashlib.sha256(zipped.read(name)).hexdigest()}  {name}"
+        assert set(zipped.read(app + "SHA256SUMS").decode().splitlines()) == {
+            f"{hashlib.sha256(zipped.read(app + name)).hexdigest()}  {name}"
             for name in names - {"SHA256SUMS"}
         }
-        for name in ("run.sh", "install-linux.sh", "install-macos.command"):
+        for name in (
+            app + "run.sh",
+            folder + "install-linux.sh",
+            folder + "install-macos.command",
+        ):
             assert zipped.getinfo(name).external_attr >> 16 & 0o111
             assert b"\r\n" not in zipped.read(name)
-        assert b"IS DISTINCT FROM 'abcd'" in zipped.read("verify.sql")
-        assert b"profiles: [full]" not in zipped.read("compose.yaml")
-        assert b"set -- api frontend" in zipped.read("run.sh")
-        assert b"--edition" not in zipped.read("run.sh")
-        assert b"--edition" not in zipped.read("run.ps1")
-        assert BACKEND.encode() in zipped.read("compose.yaml")
-        assert b"SMAUG_BACKEND_IMAGE" not in zipped.read("compose.yaml")
+        assert b"IS DISTINCT FROM 'abcd'" in zipped.read(app + "verify.sql")
+        assert b"profiles: [full]" not in zipped.read(app + "compose.yaml")
+        assert b"set -- api frontend" in zipped.read(app + "run.sh")
+        assert b"--edition" not in zipped.read(app + "run.sh")
+        assert b"--edition" not in zipped.read(app + "run.ps1")
+        assert BACKEND.encode() in zipped.read(app + "compose.yaml")
+        assert b"SMAUG_BACKEND_IMAGE" not in zipped.read(app + "compose.yaml")
     (snapshot / "postgres.dump").write_bytes(b"altered")
     with pytest.raises(ValueError, match="Staged PostgreSQL"):
         release.build_package(
@@ -206,18 +218,12 @@ def test_corrupt_paired_mongo_is_rejected_by_snapshot_verifier(
 
 
 def _launcher_fixture(stage: Path) -> None:
-    stage.mkdir()
-    for name in (
-        "run.ps1",
-        "run.sh",
-        "install-windows.bat",
-        "update-windows.bat",
-        "install-linux.sh",
-        "update-linux.sh",
-        "install-macos.command",
-    ):
+    stage.mkdir(parents=True)
+    targets = dict.fromkeys(("run.ps1", "run.sh"), stage)
+    targets.update(dict.fromkeys(release.LAUNCHER_NAMES, stage.parent))
+    for name, target in targets.items():
         # Match the ZIP builder even on a Windows checkout mounted into Linux.
-        (stage / name).write_bytes(
+        (target / name).write_bytes(
             (release.ASSETS / name).read_bytes().replace(b"\r\n", b"\n")
         )
     (stage / "postgres.dump").write_text("fixture", encoding="utf-8")
@@ -232,7 +238,7 @@ def _launcher_fixture(stage: Path) -> None:
 def test_windows_launcher_reserves_and_resumes_safely(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stage = tmp_path / "Espa\u00e7o de instala\u00e7\u00e3o"
+    stage = tmp_path / "Espa\u00e7o de instala\u00e7\u00e3o" / release.APP
     _launcher_fixture(stage)
     commands = tmp_path / "commands.txt"
     docker = tmp_path / "docker.cmd"
@@ -273,7 +279,7 @@ def test_windows_launcher_reserves_and_resumes_safely(
     )
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("SMAUG_TEST_COMMANDS", str(commands))
-    install = ["cmd", "/c", str(stage / "install-windows.bat")]
+    install = ["cmd", "/c", str(stage.parent / "install-windows.bat")]
     for retired in ("backend", "full"):
         assert (
             subprocess.run(
@@ -293,7 +299,8 @@ def test_windows_launcher_reserves_and_resumes_safely(
     ]
     result = subprocess.run(install, cwd=stage, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
-    calls = commands.read_text(encoding="utf-8")
+    # cmd.exe echoes the accented path in the console code page.
+    calls = commands.read_text(encoding="utf-8", errors="replace")
     assert "installation-status --reserve" in calls
     assert "-T prepare" in calls
     assert "-T cli check-installation" in calls
@@ -340,7 +347,7 @@ def test_windows_launcher_reserves_and_resumes_safely(
     assert "up -d" not in commands.read_text()
     commands.unlink()
     monkeypatch.delenv("ONLY_STATE")
-    update = ["cmd", "/c", str(stage / "update-windows.bat")]
+    update = ["cmd", "/c", str(stage.parent / "update-windows.bat")]
     (stage / "snapshot-manifest.json").unlink()
     result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
     (stage / "snapshot-manifest.json").write_text("fixture")
@@ -411,7 +418,7 @@ def test_windows_launcher_reserves_and_resumes_safely(
 def test_posix_launcher_reserves_and_resumes_safely(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stage = tmp_path / "Espa\u00e7o de instala\u00e7\u00e3o"
+    stage = tmp_path / "Espa\u00e7o de instala\u00e7\u00e3o" / release.APP
     _launcher_fixture(stage)
     commands = tmp_path / "commands"
     docker = tmp_path / "docker"
@@ -440,7 +447,7 @@ def test_posix_launcher_reserves_and_resumes_safely(
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("SMAUG_TEST_COMMANDS", str(commands))
-    install = ["sh", str(stage / "install-linux.sh")]
+    install = ["sh", str(stage.parent / "install-linux.sh")]
     for retired in ("backend", "full"):
         assert (
             subprocess.run(
@@ -458,7 +465,7 @@ def test_posix_launcher_reserves_and_resumes_safely(
     assert "api frontend" in calls
     commands.unlink()
     monkeypatch.setenv("EXISTING", "1")
-    update = ["sh", str(stage / "update-linux.sh")]
+    update = ["sh", str(stage.parent / "update-linux.sh")]
     (stage / "snapshot-manifest.json").unlink()
     result = subprocess.run(update, cwd=stage, capture_output=True, text=True)
     (stage / "snapshot-manifest.json").write_text("fixture")

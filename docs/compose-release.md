@@ -36,7 +36,8 @@ seed.
 ## Install and update
 
 Verify the ZIP's SHA-256 sidecar before extracting it. Start Docker, extract the ZIP,
-then run the entrypoint for the operating system from a terminal in that directory.
+then run the entrypoint for the operating system from a terminal in the
+`smaug-compose-VERSION` folder. Its `app` subfolder holds the internal files.
 
 ```text
 Windows:  install-windows.bat
@@ -69,10 +70,10 @@ show the last successful completion time. The download uses certified bytes
 and calculation uses the selected ticker count. Stages without known totals
 show their name only.
 
-Run the following from the extracted ZIP directory:
+Run the following from the `smaug-compose-VERSION` folder:
 
 ```sh
-docker compose --project-name smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch
+docker compose --project-name smaug-compose -f app/.smaug/active.yaml run --rm --no-deps cli refresh-status --watch
 ```
 
 Omit `--watch` for one reading or add `--json` for the same fields as
@@ -124,12 +125,12 @@ After recovery, run update again to request a new attempt. If recovery fails,
 retain the installation volume and its backup, correct the reported problem and
 retry. Never run `down -v`. Do not start services manually during recovery.
 
-After an upgrade use `-f .smaug/active.yaml` with `--project-name smaug-compose`
+After an upgrade use `-f app/.smaug/active.yaml` with `--project-name smaug-compose`
 for Compose commands such as the refresh observer above. The original
 `compose.yaml` remains the bootstrap for the scripts. Start the MCP service
-with `docker compose -p smaug-compose -f .smaug/active.yaml up -d mcp`.
+with `docker compose -p smaug-compose -f app/.smaug/active.yaml up -d mcp`.
 Connect a client using `docker compose -p smaug-compose -f <absolute path to
-.smaug/active.yaml> exec -T mcp smaug-mcp`. Reconnect after service replacement.
+app/.smaug/active.yaml> exec -T mcp smaug-mcp`. Reconnect after service replacement.
 
 ## Historical Windows baseline for #387
 
