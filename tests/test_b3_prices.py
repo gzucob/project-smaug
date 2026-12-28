@@ -152,7 +152,7 @@ async def test_the_daily_closes_survive_the_reduction(tmp_path: Path) -> None:
     """A year is kept as its sessions too, not only as their mean.
 
     A corporate action falls on a day, so restating a year means restating the
-    closes either side of it separately (ADR 0033) — which a mean has already
+    closes either side of it separately — which a mean has already
     thrown away.
     """
     _write_archive(tmp_path)
@@ -298,7 +298,7 @@ async def test_the_quote_is_the_last_close_of_the_running_year(
     assert quote.price == Decimal("20.96")  # its last session, not its average
     assert quote.price_source_code == "VALE3"
     assert quote.price_source_session == date(2015, 1, 5)
-    # The cap is summed by the use case from the CVM's filed counts (ADR 0014),
+    # The cap is summed by the use case from the CVM's filed counts,
     # so a quote source never volunteers a market cap of its own.
     assert quote.market_cap is None
 

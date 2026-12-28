@@ -11,8 +11,8 @@ the company is worth the sum of its classes, each priced on its own quote:
 
     cap = Σ over listed classes (class price × shares filed for that class)
 
-That identity is what ``CompanyIdentity.share_classes`` exists to serve (ADR
-0014, resolved from the CVM FCA registry — ``CvmCompanyRegistry``). It also
+That identity is what ``CompanyIdentity.share_classes`` exists to serve
+(resolved from the CVM FCA registry — ``CvmCompanyRegistry``). It also
 lets a unit be capitalized without knowing its bundle composition, since
 summing class by class never mentions the bundle.
 
@@ -20,9 +20,9 @@ The bundle composition itself — how many underlying shares one unit is worth �
 is what ``CompanyIdentity.shares_per_unit`` carries, parsed from the FCA's own
 ``Composicao_BDR_Unit`` text (#212). It aligns the closing-share denominator of
 VPA with the per-unit price; its class-preserving sibling ``unit_components``
-composes the issuer's filed CPC 41 results into LPA per unit (ADR 0054). Whether
+composes the issuer's filed CPC 41 results into LPA per unit. Whether
 a code is a unit comes from that resolved identity, never from its numeric
-suffix (ADR 0053).
+suffix.
 """
 
 from __future__ import annotations

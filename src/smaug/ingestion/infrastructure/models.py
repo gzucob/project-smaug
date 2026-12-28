@@ -1,11 +1,11 @@
-"""Beanie document model for the ``raw_ingestions`` collection (plan §4.1).
+"""Beanie document model for the ``raw_ingestions`` collection.
 
 Append-only mirror: one document per distinct source filing. The compound index
 (ticker, module, fetched_at desc) makes "latest snapshot" lookups cheap for the
 completeness report.
 
 A CVM document also carries the registrant that filed it, indexed the same way:
-that is the key its readers use (ADR 0030), because a filing belongs to a company
+that is the key its readers use, because a filing belongs to a company
 and not to one of the codes it trades under. The field is nullable — a
 document from a source that names no filer has no registrant to record.
 """

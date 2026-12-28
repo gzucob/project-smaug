@@ -2,7 +2,7 @@
 
 Orchestration only. It owns no HTTP and no Mongo details — it talks to the
 source and to the repository *interface*, and publishes a domain event
-on the shared bus. Resilience follows plan §5.1: 401 stops the run, plan/rate
+on the shared bus. Resilience: 401 stops the run, plan/rate
 limits stop the run, 404 (unknown) and 403 (plan-restricted) skip the call, and
 any single failure never takes the other tickers down with it. A definitive CVM
 ZIP download failure also stops the run — the file is shared by the whole year,
@@ -10,7 +10,7 @@ so every remaining call would fail identically.
 
 ``paced_modules`` names which modules actually deserve the post-call sleep
 (#214). It used to apply unconditionally — a flat per-call throttle inherited
-from brapi (removed, ADR 0041), where every module fetch really was one
+from brapi (removed), where every module fetch really was one
 rate-limited HTTP request per ticker. Since the move to CVM's yearly ZIPs and
 B3's own series, most modules read an already-downloaded, in-memory-indexed
 archive and touch no network per ticker at all; only a module the composition
@@ -79,7 +79,7 @@ class OutcomeStatus(StrEnum):
 
 @dataclass(frozen=True)
 class FetchOutcome:
-    """One line of the collection log (plan §5.1)."""
+    """One line of the collection log."""
 
     ticker: str
     module: str

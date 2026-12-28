@@ -2,7 +2,7 @@
 
 B3 publishes one series and it is the price as traded, so this basis has no
 source to read — it is rebuilt from the exchange's own cash-payout record, where
-each payment carries the share of the closing price it represented (ADR 0039).
+each payment carries the share of the closing price it represented.
 """
 
 from __future__ import annotations
@@ -108,7 +108,7 @@ def test_payments_compound_backwards_through_the_year() -> None:
 def test_the_year_takes_one_factor_weighted_by_its_sessions() -> None:
     """A year's average is one number and its sessions do not share one factor.
 
-    The weighting is the mirror of the restatement's (ADR 0033): there the year
+    The weighting is the mirror of the restatement's: there the year
     divides, here it multiplies, and both must yield the mean of the adjusted
     closes rather than the adjusted mean.
     """

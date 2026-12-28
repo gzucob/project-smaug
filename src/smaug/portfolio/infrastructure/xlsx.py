@@ -5,7 +5,7 @@ most of their text is not in there at all but in ``xl/sharedStrings.xml``, which
 the cells index into. That is the whole format, for the purpose of reading a
 table of strings.
 
-Written here rather than pulled in, for the reason ADR 0009 gives for reading
+Written here rather than pulled in, for the same reason as reading
 CVM's CSVs directly instead of through pycvm: the library we replaced did not
 fail loudly when the file surprised it — it returned wrong data, and cost #55.
 Forty lines we can read beats a dependency we cannot, for a format whose

@@ -1,1 +1,1 @@
-"""Pontos de entrada: CLI (Fase 1) e, futuramente, rotas FastAPI."""
+"""Composition roots: CLI, read API and MCP server."""

@@ -156,8 +156,8 @@ async def software_release_status(request: Request) -> SoftwareStatus:
     return getattr(request.app.state, "software", SoftwareStatus())
 
 
-# The only cross-origin caller is PR 2's Next.js Route Handler proxying the
-# favorite-ticker toggle — every read stays server-side (RULES_FRONTEND), so
+# The only cross-origin caller is the Next.js Route Handler proxying the
+# favorite-ticker toggle — every read stays server-side, so
 # this never needs to admit a browser origin, only that one server.
 app.add_middleware(
     CORSMiddleware,
@@ -459,7 +459,7 @@ class IndicatorContractResponse(BaseModel):
 
 
 class ClassificationResponse(BaseModel):
-    """The B3 economic taxonomy: setor → subsetor → segmento (ADR 0024)."""
+    """The B3 economic taxonomy: setor → subsetor → segmento."""
 
     setor: str
     subsetor: str | None

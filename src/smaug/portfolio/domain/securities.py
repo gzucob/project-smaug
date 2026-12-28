@@ -8,7 +8,7 @@ alone the earlier years belong to nobody (#193).
 
 What survives the change is the **security**: the same registrant's same share
 class. That is the CVM's own key — ``CNPJ`` plus the class the FCA files the code
-under — and it is the key the statements already use (ADR 0030), which is what
+under — and it is the key the statements already use, which is what
 keeps a company's price and its filings on one entity.
 
 **The FCA carries the trading code only from 2018**, and only as of each year's
@@ -19,7 +19,7 @@ archive — Cogna's union of codes is ``('COGN3',)`` — and the same holds for
 ``TBLE3`` (renamed 2016) and ``RUMO3`` (2017). A rename older than the column is
 therefore not recoverable from the code column at all — it is recovered from the
 tape, proposed by the seam and confirmed by the **names** below, which reach back
-to 2010 (ADR 0044).
+to 2010.
 """
 
 from __future__ import annotations

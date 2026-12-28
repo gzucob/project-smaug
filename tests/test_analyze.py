@@ -137,7 +137,7 @@ class FakeShares:
 
 
 class FallbackSharesWithStrictSurface(FakeShares):
-    """Expose the ADR 0017 fallback beside an opt-in strict surface."""
+    """Expose the issued-count fallback beside an opt-in strict surface."""
 
     async def strict_counts(self, ticker: str, year: int) -> ShareCounts | None:
         return None
@@ -419,7 +419,7 @@ async def test_analyze_sums_the_ttm_cap_over_the_listed_share_classes() -> None:
     # PETR3 (ON) and PETR4 (PN) each trade at their own price, so Petrobras is
     # worth 12 × 800 + 10 × 400 = 13600 — not the analyzed ticker's quote times
     # every share the company filed (10 × 1200 = 12000), which is what the old
-    # single-quote cap paid and what made PETR4 land ~7% off (ADR 0014, #39).
+    # single-quote cap paid and what made PETR4 land ~7% off (#39).
     repo = FakeRepo()
     use_case = AnalyzePortfolioUseCase(
         FakeReader(
@@ -456,7 +456,7 @@ async def test_analyze_capitalizes_a_unit_from_its_underlying_classes() -> None:
     # A unit's quote prices a bundle, so there is no share count to multiply it by
     # and the single-quote cap left SAPR11 with every multiple null. Summing the
     # underlying classes (SAPR3 ON + SAPR4 PN) capitalizes the company without
-    # modelling the bundle at all (ADR 0014). The share-reader fake supplies
+    # modelling the bundle at all. The share-reader fake supplies
     # no unit-equivalent count, so basic EPS retains a named share-count null.
     repo = FakeRepo()
     use_case = AnalyzePortfolioUseCase(
@@ -855,7 +855,7 @@ async def test_analyze_produces_ttm_and_closed_year_views() -> None:
     assert y2025.price_basis == "b3_year_end_close"
     assert y2025.price == Decimal(9)  # B3's last close at the fiscal cut-off
     assert y2025.price_adjusted == Decimal(6)  # the total-return ruler, kept aside
-    # cap = closing × shares(2025) = 9 × 1200 = 10800 (ADR 0057).
+    # cap = closing × shares(2025) = 9 × 1200 = 10800.
     # YoY vs the 2024 DFP: net income (600 - 500) / 500 = 0.2.
     assert y2025.indicators.net_income_growth == Decimal("0.2")
 
@@ -865,7 +865,7 @@ async def test_analyze_produces_ttm_and_closed_year_views() -> None:
 
 
 async def test_closed_year_valuation_uses_the_cutoff_not_the_annual_average() -> None:
-    # ADR 0057: an annual-average price times the closing share count is neither a
+    # An annual-average price times the closing share count is neither a
     # point-in-time cap nor an average cap when issuance or buybacks move the count.
     # The close drives valuation; both averages stay outside the cap.
     quarters = _quarters(Sector.COMMODITY, net_income=Decimal(300), equity=Decimal(600))
@@ -907,7 +907,7 @@ async def test_closed_year_valuation_uses_the_cutoff_not_the_annual_average() ->
 async def test_analyze_prices_closed_year_without_the_live_quote() -> None:
     # The live quote is missing, but the year's price is there and CVM has the
     # filed share count — the closed-year multiples must still compute, while
-    # the live TTM view degrades independently (ADR 0012 / #66).
+    # the live TTM view degrades independently (#66).
     quarters = _quarters(
         Sector.COMMODITY, net_income=Decimal(300), equity=Decimal(6000)
     )
@@ -1212,7 +1212,7 @@ async def test_analyze_keeps_a_sibling_symbol_not_found_reason_on_the_cap() -> N
 
 
 async def test_a_year_before_the_tickers_first_trade_gets_no_row() -> None:
-    # ADR 0048 (reopening #153): CXSE3 listed 2021-04-29, so 2020 — a fiscal year
+    # #153: CXSE3 listed 2021-04-29, so 2020 — a fiscal year
     # CVM filed before its own first B3 session — is not a row this analysis
     # produces at all, not even one with a correctly-named null price. The
     # evidence is B3's own tape walked forward from the candidate year, never the

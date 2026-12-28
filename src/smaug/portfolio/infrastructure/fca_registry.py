@@ -450,7 +450,7 @@ class FcaCompanyRegistry:
                     )
         # A recovered placeholder is another security row from the same FCA
         # registrant, not a separate cap universe.  Enrich every ticker of
-        # that CNPJ with the complete, collision-free class set (ADR 0014).
+        # that CNPJ with the complete, collision-free class set.
         # Keep each ticker's own instrument/window/unit fields unchanged.
         for cnpj in {identity.cnpj for identity in recovered}:
             members = tuple(
@@ -550,10 +550,10 @@ class FcaCompanyRegistry:
 
         A single pass: the ticker map keys off ``Codigo_Negociacao``; the class
         accumulator gathers the company's trading ON/PN symbols (units and BDRs
-        are skipped by ``_share_kind``) so the cap knows what to price (ADR 0014).
+        are skipped by ``_share_kind``) so the cap knows what to price.
         A unit row also carries its own bundle ratio (``unit_shares``), parsed
         from explicit component tickers or textual ON/PN quantities in the same
-        ``Composicao_BDR_Unit`` field (ADR 0053).
+        ``Composicao_BDR_Unit`` field.
         """
         securities: dict[str, _Security] = {}
         classes: dict[str, _ClassAccumulator] = {}

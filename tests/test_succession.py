@@ -1,4 +1,4 @@
-"""A security's price under every code it has traded as (#193, ADR 0042).
+"""A security's price under every code it has traded as (#193).
 
 The fixtures are the measured cases, kept to their real shape: Arezzo renaming
 after a merger it survived (a seam the price crosses), Rumo inheriting ALL's
@@ -874,7 +874,7 @@ async def test_the_names_a_registrant_filed_come_from_every_year(
     assert not confirms_name(names("AZZA3"), "BROOKFIELD")
 
 
-# --- the seam as the only witness to an action's date (#197, ADR 0043) -------
+# --- the seam as the only witness to an action's date (#197) -------
 
 
 def _grupamento_archive() -> _FakeArchive:
@@ -983,7 +983,7 @@ async def _timeline(*steps: tuple[date, Decimal]) -> tuple[RestatementStep, ...]
     return tuple(RestatementStep(effective=day, ratio=ratio) for day, ratio in steps)
 
 
-# --- the code the cadastre cannot name (#198, ADR 0044) ---------------------
+# --- the code the cadastre cannot name (#198) ---------------------
 
 
 def test_a_filed_name_confirms_what_b3_printed() -> None:

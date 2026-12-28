@@ -1,7 +1,7 @@
 """Test doubles and helpers shared across the suite.
 
 No network, no Mongo: the fakes implement the domain interfaces in memory so
-use cases can be exercised deterministically (plan §8).
+use cases can be exercised deterministically.
 """
 
 from __future__ import annotations

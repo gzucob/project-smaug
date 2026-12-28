@@ -1,8 +1,7 @@
 """Legacy COTAHIST acquisition for explicit ingestion and reference tests.
 
 Analysis composition uses MongoCotahistArchive and the pure quote_series module.
-This adapter remains available to ingestion's targeted identity repair until
-price acquisition moves into the dedicated ingestion flow in phase 7 (#354).
+This adapter remains available to ingestion's targeted identity repair.
 """
 
 from __future__ import annotations

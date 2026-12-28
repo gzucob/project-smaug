@@ -16,7 +16,7 @@ type ChartSpec = {
   label: string;
   hint: string;
   kind: FormatKind;
-  /** Set when the figure is also filed on the consolidated slice (ADR 0026). */
+  /** Set when the figure is also filed on the consolidated slice. */
   totalKey?: IndicatorKey;
   /**
    * The containing quantity, drawn as a hollow bar around `key`.
@@ -162,7 +162,7 @@ export function HistoryCharts({
                   (envelope?.values.some((v) => v !== null) ?? false);
               // The bars chart the controllers' slice; the consolidated total is
               // named beside it for the latest period, and only when it reads
-              // differently there (ADR 0026).
+              // differently there.
               const latest = chartPeriods[chartPeriods.length - 1];
               const format = valueFormatter(c.kind);
               const own = latest ? toNum(latest.indicators[c.key]) : null;
@@ -350,7 +350,7 @@ function balanceSheetSeries(periods: Analysis[]): ChartSeries[] {
  * True when every period reports the figure as inapplicable to the filer's
  * regime — a deliberate n/d, not a gap of ours.
  *
- * Read from the API's own `null_reasons` (ADR 0008). A chart of six empty slots
+ * Read from the API's own `null_reasons`. A chart of six empty slots
  * says "we could not compute this", which is the opposite of what the domain is
  * actually stating.
  */

@@ -3,7 +3,7 @@
 The B3 groups every listed company in a three-level economic taxonomy. That
 taxonomy is a **B3 artifact**, published by the exchange and refreshed weekly —
 it is *not* in CVM open data, whose registry carries only a single
-``Setor_Atividade`` label (the FCA/cad, see ADR 0023). So the three levels come
+``Setor_Atividade`` label (the FCA/cad). So the three levels come
 from a **committed snapshot**, and a ticker outside it degrades gracefully to the
 CVM single level (``subsetor``/``segmento`` unknown) — never an error, never a
 blank screen.

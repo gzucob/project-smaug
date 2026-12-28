@@ -700,12 +700,12 @@ def test_standardize_bank_reads_its_own_chart_of_accounts() -> None:
     assert f.cash_equivalents == Decimal("300")  # bank's CPC 03 total is 1.01
     assert f.current_financial_investments is None
     assert f.gross_profit == Decimal("140")  # filed 3.03 intermediation result
-    assert f.ebit is None  # 3.05 is pre-tax profit, never EBIT (ADR 0058)
+    assert f.ebit is None  # 3.05 is pre-tax profit, never EBIT
     assert f.cfo == Decimal("500")
     assert f.capex == Decimal("190")  # 150 + 40
     # The bank-specific CVM lines remain signed as filed. The provision is the one
-    # inside 3.02 — not the empty 3.04.01 the other chart shape uses — but ADR 0058
-    # no longer treats these partial lines as regulatory-ratio inputs.
+    # inside 3.02 — not the empty 3.04.01 the other chart shape uses — but these
+    # partial lines are not regulatory-ratio inputs.
     assert f.loan_loss_provision == Decimal("-70")
     assert f.fee_income == Decimal("45")
     assert f.personnel_expense == Decimal("-30")
@@ -910,7 +910,7 @@ def test_standardize_bank_reads_the_2015_chart_of_accounts() -> None:
 
 
 def test_standardize_insurer_reads_ebit_at_307_and_no_debt_line() -> None:
-    # The two dead needles ADR 0005 warns about, both live in the real mirror:
+    # Two dead needles, both live in the real mirror:
     # 3.05 is EBIT for a corporate filer but "Outras Receitas e Despesas
     # Operacionais" for an insurer (whose EBIT is 3.07), and 2.01.04 is
     # "Empréstimos e Financiamentos" for a corporate filer but "Capitalização" for
@@ -1169,8 +1169,8 @@ def test_standardize_detects_the_filed_regime_from_the_dre_opening_line() -> Non
 
 
 def test_standardize_maps_the_insurer_that_files_as_a_holding_corporately() -> None:
-    # CXSE3 (ADR 0006): sector says insurer, but the DRE opens with the corporate
-    # "Receita de Venda" line. ADR 0015: the mapper follows the *filing*, not the
+    # CXSE3: sector says insurer, but the DRE opens with the corporate
+    # "Receita de Venda" line. The mapper follows the *filing*, not the
     # sector — so this filer gets the corporate chart of accounts, and its EBIT is
     # read at 3.05. The mismatch is still recorded; the calculator turns it into
     # the "unexpected regime" cause.
@@ -1251,7 +1251,7 @@ def test_standardize_separates_cpc03_cash_from_current_investments() -> None:
 
     assert f.equity == Decimal("900")  # 1000 consolidated - 100 minority
     assert f.net_income == Decimal("180")  # explicit controllers line
-    # Both slices travel together (ADR 0026): the totals as filed, minority in.
+    # Both slices travel together: the totals as filed, minority in.
     assert f.equity_total == Decimal("1000")
     assert f.net_income_total == Decimal("200")
     assert f.cash_equivalents == Decimal("300")  # CVM 1.01.01 / CPC 03
@@ -1564,7 +1564,7 @@ def _filed(
     balance_type: str,
     ordem: str = "ULTIMO",
 ) -> dict[str, Any]:
-    """One filing of the DRE as the post-ADR-0016 mirror stores it."""
+    """One filing of the DRE as the mirror stores it."""
     return {
         "payload": {
             "reference_date": ref,
@@ -1580,7 +1580,7 @@ def _filed(
 
 
 async def test_reader_selects_amendment_consolidated_and_current_period() -> None:
-    # ADR 0016: the mirror hands the reader every filing and picks none of them.
+    # The mirror hands the reader every filing and picks none of them.
     # The selection ingestion used to bake in now happens here — and only here.
     reader = MongoFundamentalsReader(
         _FakeCollection(
@@ -1630,7 +1630,7 @@ def _bank_filing(
 
 
 async def test_a_banks_income_and_cpc41_result_use_the_consolidated_filing() -> None:
-    # ADR 0054, shaped on BBAS3's real 2024 DFP. The parent BACEN result differs,
+    # Shaped on BBAS3's real 2024 DFP. The parent BACEN result differs,
     # but consolidated analysis must keep the controller numerator and CPC 41
     # class result on the same consolidated lineage.
     reader = MongoFundamentalsReader(

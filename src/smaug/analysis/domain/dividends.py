@@ -1,8 +1,8 @@
 """The dividend-adjusted price basis: what a holding returned, not what it cost.
 
-Three price bases exist and must never be mixed (ADR 0032): the price **as
+Three price bases exist and must never be mixed: the price **as
 traded**, the price **restated for corporate actions** — which is what the
-valuation multiples divide by (ADR 0018) — and this one, the price with cash
+valuation multiples divide by — and this one, the price with cash
 taken back out of it.
 
 A dividend is not a corporate action. A split hands the holder more of the same
@@ -66,7 +66,7 @@ def dividend_factor(events: Sequence[CashEvent], session: date) -> Decimal:
     Every payment that went ex *after* the session took cash the holder of that
     session's share went on to receive, so the close is scaled down by each of
     them — the same direction, and the same "everything that postdates it" rule,
-    as the corporate-action restatement (ADR 0033).
+    as the corporate-action restatement.
     """
     factor = Decimal(1)
     for event in events:

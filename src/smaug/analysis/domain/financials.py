@@ -27,7 +27,7 @@ class AccountingRegime(StrEnum):
     itself (banks put equity at 2.07 and open the DRE with financial
     intermediation; the corporate schema opens with 3.01 "Receita de Venda"),
     and a filer can use a regime other than the one its sector predicts —
-    CXSE3 is an insurer by sector but files as a holding (ADR 0006).
+    CXSE3 is an insurer by sector but files as a holding.
     """
 
     BANK = "bank"
@@ -375,8 +375,8 @@ class StandardizedFinancials:
     cpc41: Cpc41Disclosure | None = None
     # The consolidated totals the controllers' figures above are sliced from —
     # minority interest included (DRE 3.11, BPP 2.03 as filed). Carried alongside
-    # because both slices are published numbers answering different questions
-    # (ADR 0026): the controllers' slice is what accrues to the listed shares,
+    # because both slices are published numbers answering different questions:
+    # the controllers' slice is what accrues to the listed shares,
     # the total is what the consolidated group earned/owns.
     net_income_total: Decimal | None = None
     equity_total: Decimal | None = None
@@ -405,7 +405,7 @@ class StandardizedFinancials:
     total_debt: Decimal | None = None
     # ``total_debt`` is published only when the CVM BPP establishes a complete
     # interest-bearing-liability perimeter. This paired cause distinguishes an
-    # evidenced zero from an absent/ambiguous debt disclosure (ADR 0059).
+    # evidenced zero from an absent/ambiguous debt disclosure.
     debt_coverage_null_reason: NullReason | None = None
     debt_evidence: DebtCoverageEvidence | None = None
     dividends_paid: Decimal | None = None  # dividends + JCP paid to controllers
@@ -451,8 +451,8 @@ class MarketData:
     """Market-side inputs for one view: the ticker's price and its company's cap.
 
     ``price`` is the analyzed ticker's own quote (a unit's price is the bundle's).
-    ``market_cap`` is the whole company — the sum over its listed share classes
-    (ADR 0014), so for a dual-class ticker it is *not* ``price × shares``.
+    ``market_cap`` is the whole company — the sum over its listed share classes,
+    so for a dual-class ticker it is *not* ``price × shares``.
     ``shares`` is the filed closing total, used by stock-at-an-instant measures
     such as BVPS; CPC 41 earnings per share carries its own weighted denominator
     inside the issuer's filed basic/diluted result. The two null-reason fields
@@ -552,9 +552,9 @@ class ClassMarketValue:
 class CapitalComposition:
     """The statements' own capital composition — the only filing that names treasury.
 
-    Mirrored from the DFP/ITR ``composicao_capital`` member (ADR 0016). Every count
+    Mirrored from the DFP/ITR ``composicao_capital`` member. Every count
     here is **at the filer's own scale**: some companies file units and some file
-    thousands, and the member carries no column saying which (ADR 0017 resolves it
+    thousands, and the member carries no column saying which (it is resolved
     against the FRE). ``issued_total`` is that scale's witness — it is the same
     quantity the FRE reports, so the two totals reconcile to the multiple.
     """
@@ -629,8 +629,8 @@ class SessionClose:
     The individual closes matter — and not only their yearly mean — because a
     corporate action lands on a *day*: the sessions before it are quoted on the
     old share base and the ones after it on the new, so restating the year's
-    average is not the same operation as restating each session and averaging
-    (ADR 0033). Built in bulk, hence ``slots``.
+    average is not the same operation as restating each session and averaging.
+    Built in bulk, hence ``slots``.
     """
 
     session: date

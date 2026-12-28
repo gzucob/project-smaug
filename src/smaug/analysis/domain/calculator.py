@@ -9,9 +9,9 @@ No I/O, no framework — just arithmetic over ``StandardizedFinancials`` and
   first so the number is comparable to an annual figure. Pure period ratios
   (margins, growth vs. the same prior period) are left as-is.
 * **Regime awareness.** Banks and insurers file under a different structure, and
-  the mapper reads each regime's own chart of accounts (ADR 0015). What a regime
+  the mapper reads each regime's own chart of accounts. What a regime
   genuinely cannot support is named once, in ``_INAPPLICABLE_BY_REGIME``, which
-  drives both the suppressed value and its null reason (ADR 0010) — there is no
+  drives both the suppressed value and its null reason — there is no
   second, hand-maintained guard for the calculator to drift away from.
 """
 
@@ -35,8 +35,7 @@ from smaug.analysis.domain.indicators import Indicators, NullReason
 
 _MONTHS_IN_YEAR = Decimal(12)
 # Statutory Brazilian corporate rate (IRPJ 25% + CSLL 9%). ROIC's NOPAT uses this
-# flat rate rather than each company's effective rate — a deliberate approximation
-# (see docs/adr/0002-*).
+# flat rate rather than each company's effective rate — a deliberate approximation.
 _TAX_RATE = Decimal("0.34")
 
 
@@ -299,7 +298,7 @@ def _annualized(
 
 
 def _net_debt(financials: StandardizedFinancials) -> Decimal | None:
-    """Complete evidenced debt net of CPC 03 cash equivalents (ADR 0059)."""
+    """Complete evidenced debt net of CPC 03 cash equivalents."""
     if financials.total_debt is None or financials.cash_equivalents is None:
         return None
     return financials.total_debt - financials.cash_equivalents
@@ -310,7 +309,7 @@ def _net_debt(financials: StandardizedFinancials) -> Decimal | None:
 # adequacy (Índice de Basileia), not net debt / EV-EBITDA, and has no EBITDA; an
 # insurer's filed schema makes the generic operating-margin family degenerate.
 #
-# ADR 0015 (#48) closed the three verdicts ADR 0010 had left to the mapping: a
+# Three verdicts follow from the filed mapping (#48): a
 # bank's balance sheet has no current/non-current split whatsoever, so its
 # current ratio and P/working-capital are not "not yet mapped" but unbuildable —
 # and statutory ROIC's denominator (consolidated equity + net debt) inherits it
@@ -364,7 +363,7 @@ _INAPPLICABLE_BY_REGIME: dict[AccountingRegime, frozenset[str]] = {
             "ev_ebitda",
             # A generic statutory ROIC remains a category error for an insurer:
             # underwriting and investment liabilities are the operation, not a
-            # corporate invested-capital bridge (ADR 0010/0059).
+            # corporate invested-capital bridge.
             "roic_statutory",
         }
     ),
@@ -373,11 +372,11 @@ _INAPPLICABLE_BY_REGIME: dict[AccountingRegime, frozenset[str]] = {
 
 
 def _inapplicable(f: StandardizedFinancials) -> frozenset[str]:
-    """Indicators the filer's own chart of accounts cannot support (ADR 0020).
+    """Indicators the filer's own chart of accounts cannot support.
 
     Keyed on the regime the company **files under**, read off the filing itself
-    (ADR 0015) — never on the regime its sector predicts. The two differ: CXSE3 is
-    an insurer by sector and files as a corporate holding (ADR 0006), and asking
+    — never on the regime its sector predicts. The two differ: CXSE3 is
+    an insurer by sector and files as a corporate holding, and asking
     the sector suppressed three margins its chart of accounts supports perfectly
     well. The sector's expectation is the fallback for a filing whose regime could
     not be detected at all, where there is nothing better to ask.
@@ -393,7 +392,7 @@ def _suppressed(indicators: Indicators, inapplicable: frozenset[str]) -> Indicat
     The per-regime map is the single source of truth for both the value and its
     reason. Suppression is what makes it so: an indicator the regime does not
     support must not surface merely because an input turned out to be mappable —
-    an insurer's EBIT margin is degenerate (ADR 0010) even now that #48 reads its
+    an insurer's EBIT margin is degenerate even now that #48 reads its
     EBIT. Most entries here are already ``None`` from their missing inputs; this
     catches the ones that are not.
     """
@@ -610,7 +609,7 @@ def _classify(
                 return NullReason.SOURCE_ACCOUNT_UNMAPPED
             return NullReason.SOURCE_ACCOUNT_ABSENT
     if needs.cap and market.market_cap is None:
-        # The cap sums the company's share classes (ADR 0014), so which input went
+        # The cap sums the company's share classes, so which input went
         # missing is not readable from ``price``/``shares`` here — a sibling class
         # can be the one lacking a quote. The use case names it when it builds the
         # cap; the price is the fallback blame when it did not.
@@ -703,9 +702,9 @@ def compute(
     f = current
     # Everything is computed from its inputs and *then* suppressed per regime (#48).
     # The old blanket ``is_financial`` guard is gone: with the mapper reading each
-    # regime's own chart of accounts (ADR 0015), supported ratios compute rather
+    # regime's own chart of accounts, supported ratios compute rather
     # than being blanked by sector. Bank EBIT/FCF are explicit exceptions because
-    # PBT is not EBIT and deposit-funded CFO-CAPEX is not comparable FCF (ADR 0058).
+    # PBT is not EBIT and deposit-funded CFO-CAPEX is not comparable FCF.
     # Unsupported measures are named — once — in
     # ``_INAPPLICABLE_BY_REGIME``, which now drives the value as well as the reason.
     cap = market.market_cap
@@ -727,7 +726,7 @@ def compute(
     non_controlling_interests = _sub(f.equity_total, f.equity)
     # A consolidated EBIT/EBITDA belongs to the whole group. Add the part of that
     # group funded by non-controlling owners to the market-side numerator, and use
-    # consolidated equity in statutory ROIC's invested capital (ADR 0057).
+    # consolidated equity in statutory ROIC's invested capital.
     enterprise_value = _add(_add(cap, net_debt), non_controlling_interests)
     invested_capital = _add(f.equity_total, net_debt)
     nopat = None if annual_ebit is None else annual_ebit * (1 - _TAX_RATE)
@@ -770,7 +769,7 @@ def compute(
         net_debt_to_equity=_div(net_debt, f.equity),
         debt_to_equity=_div(f.total_debt, f.equity),
         # Third-party capital only: the minority interest is equity (CPC 26), so
-        # the consolidated slice is what comes off the assets (ADR 0029). This is
+        # the consolidated slice is what comes off the assets. This is
         # ``total_liabilities`` over the assets, by construction.
         liabilities_to_assets=_div(
             _sub(f.total_assets, f.equity_total), f.total_assets

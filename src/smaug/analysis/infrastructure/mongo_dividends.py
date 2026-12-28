@@ -23,7 +23,7 @@ LISTING_B3_MODULE = "LISTING_B3"
 
 # B3 files a payment once per class at rates that differ, so a plain ticker reads
 # only its own. A unit asks explicitly for each FCA component class and composes
-# the absolute cash rights in the application layer (ADR 0055).
+# the absolute cash rights in the application layer.
 _CLASS_OF_SUFFIX = {"3": "ON", "4": "PN", "5": "PNA", "6": "PNB"}
 
 
@@ -67,7 +67,7 @@ class MongoCashEventReader:
 
         Deduplicated on (class, ex date, type, value, quotation factor): every
         page of the endpoint is mirrored on every run, so the same payment is
-        stored many times over (ADR 0016), and counting one twice would take the
+        stored many times over, and counting one twice would take the
         cash out twice. The quotation factor is load-bearing: B3 can publish the
         same nominal value per share and per lot as distinct rights.
         """
@@ -168,7 +168,7 @@ class MongoCashEventReader:
             seen[key] = CashEvent(
                 # ``lastDatePriorEx`` is the last session that still carried the
                 # right, so the price goes ex the day after — the same cut the
-                # stock events take (ADR 0034).
+                # stock events take.
                 effective=prior + timedelta(days=1),
                 percentage=percentage
                 if percentage is not None and percentage > 0

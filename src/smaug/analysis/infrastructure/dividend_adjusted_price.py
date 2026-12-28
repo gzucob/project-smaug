@@ -1,11 +1,11 @@
 """Fill the dividend-adjusted basis, which B3's quote file does not carry.
 
-B3 publishes one price series and it is the price as traded (ADR 0032). The
+B3 publishes one price series and it is the price as traded. The
 second basis — restated for corporate actions — is derived from the share
 history by ``RestatedPriceProvider``. This is the third: the same series with
 the cash the company paid out put back into it, which is what a total-return
 ruler means and the only basis on which a price chart does not read a dividend
-as a loss (ADR 0018).
+as a loss.
 
 It wraps the B3 provider and fills ``adjusted_avg``, leaving ``nominal_avg``
 exactly as it found it. ``RestatedPriceProvider`` then divides both by the share
@@ -18,7 +18,7 @@ after today to put back.
 
 **A unit has no basis here at all.** B3 files the total-return percentage per
 *class* — one for ON, another for PN — and none for the bundle. Absolute class
-amounts can compose the unit's dividend yield (ADR 0055), but they do not make
+amounts can compose the unit's dividend yield, but they do not make
 those class percentages a unit percentage: that would also require the unit
 price at every ex event and the bundle composition in force on that date.
 Leaving this column null says that; filling it with the traded price would claim
@@ -95,7 +95,7 @@ class DividendAdjustedPriceProvider:
             return prices
         factor = average_dividend_factor(events, sessions)
         logger.info(
-            "Putting %s %d's payouts back into the price (x%s, ADR 0039)",
+            "Putting %s %d's payouts back into the price (x%s)",
             ticker,
             year,
             factor,

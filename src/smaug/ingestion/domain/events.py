@@ -10,7 +10,7 @@ from smaug.shared.events import DomainEvent
 
 @dataclass(frozen=True)
 class RawIngestionStored(DomainEvent):
-    """A raw snapshot was persisted. Phase 2 will subscribe to this."""
+    """A raw snapshot was persisted."""
 
     ticker: str
     module: str

@@ -7,12 +7,12 @@ code is stable across sectors, and by (accent-folded) name where the code
 differs (equity is 2.03 for a normal company but 2.07 for a bank).
 
 The mapping keys on the **accounting regime the filer actually files under**, not
-on its ``Sector`` (ADR 0015). The two are not the same, and reading the sector is
+on its ``Sector``. The two are not the same, and reading the sector is
 how accounts that exist go unread: BBSE3 is an insurer that files a corporate-
 shaped balance sheet, and CXSE3 is an insurer that files as a holding outright.
 
 The same CVM code also means different things per regime, so a code is only ever
-read within its regime's branch (ADR 0005's dead needle, twice over): ``3.05`` is
+read within its regime's branch (a dead needle, twice over): ``3.05`` is
 EBIT for a corporate filer but *pre-tax profit* for a bank (whose EBIT is at no
 code at all — interest is its operation), and ``2.01.04`` is "Empréstimos e
 Financiamentos" for a corporate filer but "Capitalização" for an insurer.
@@ -59,13 +59,13 @@ from smaug.portfolio.domain.share_classes import PerShareClass, UnitComponent
 
 _STATEMENTS = ("BPA", "BPP", "DRE", "DFC", "DMPL", "DVA")
 
-# The mirror stores every filing and chooses none of them (ADR 0016), so the
+# The mirror stores every filing and chooses none of them, so the
 # choice is made here: the reported period rather than its comparative, the latest
 # amendment, the consolidated statement over the parent-only one, and — of an ITR's
 # two income-statement columns — the one accumulated from 01-Jan rather than the
 # isolated quarter (see ``_rank``, #83).
 #
-# A filing that predates ADR 0016 carries neither discriminator; it is treated as
+# A filing from an early mirror carries neither discriminator; it is treated as
 # the reported period at version 0, so an old mirror still reads correctly.
 _CURRENT_PERIOD = "ULTIMO"  # vs. PENULTIMO, the prior-period comparative column
 _BALANCE_RANK: dict[str, int] = {"consolidated": 1, "individual": 0}
@@ -73,7 +73,7 @@ _BALANCE_RANK: dict[str, int] = {"consolidated": 1, "individual": 0}
 # D&A is the one line we still deliberately skip for a financial filer: a bank
 # files it inside a filer-specific "Outras Despesas Operacionais" breakdown whose
 # sub-codes are not stable across banks, and no indicator consumes it (EBITDA is
-# inapplicable under both financial regimes — ADR 0010). Naming it here keeps the
+# inapplicable under both financial regimes). Naming it here keeps the
 # null honest if a future indicator does reach for it (#27).
 _FINANCIAL_UNMAPPED_FIELDS = frozenset({"dep_amort", "ebitda"})
 _BANK_UNMAPPED_FIELDS = _FINANCIAL_UNMAPPED_FIELDS | frozenset(
@@ -85,7 +85,7 @@ _BANK_UNMAPPED_FIELDS = _FINANCIAL_UNMAPPED_FIELDS | frozenset(
 # open with "Receitas de Intermediação Financeira", insurers with "Receitas das
 # Atividades Seguradoras/Resseguradoras", and the corporate schema with
 # "Receita de Venda de Bens e/ou Serviços" — which is how CXSE3, an insurer by
-# sector, actually files (as a holding; ADR 0006).
+# sector, actually files (as a holding).
 _REGIME_MARKERS: tuple[tuple[str, AccountingRegime], ...] = (
     ("intermediacao financeira", AccountingRegime.BANK),
     ("seguradora", AccountingRegime.INSURANCE),
@@ -238,7 +238,7 @@ def _direct_child_by_name(
     match read that reserve as the minority interest — reporting a controllers'
     equity larger than the consolidated total (#118). The bank lines keep the
     descendant-scoped ``_child_by_name``: their needles deliberately read at
-    depths that are not stable across filers (ADR 0015/0058).
+    depths that are not stable across filers.
     """
     prefix = f"{parent}."
     depth = parent.count(".") + 1
@@ -318,7 +318,7 @@ def _net_income(dre: Accounts) -> Decimal | None:
 
 
 def _net_income_total(dre: Accounts) -> Decimal | None:
-    """The consolidated bottom line as filed (ADR 0026's total basis)."""
+    """The consolidated bottom line as filed (the total basis)."""
     total = _net_income_total_account(dre)
     return None if total is None else _dec(total.get("quantity"))
 
@@ -334,7 +334,7 @@ def _equity(bpp: Accounts) -> Decimal | None:
 
 
 def _equity_total(bpp: Accounts) -> Decimal | None:
-    """The consolidated equity as filed, minority block included (ADR 0026)."""
+    """The consolidated equity as filed, minority block included."""
     return _by_name(bpp, "patrimonio liquido")
 
 
@@ -1698,7 +1698,7 @@ def _total_debt(bpp: Accounts, scale: Decimal) -> _DebtAssessment:
 
     Insurance-contract/reserve, reinsurance, pension and capitalization
     liabilities do not match these debt labels: they arise from the products the
-    filer issued, not from borrowed financing (ADR 0059).
+    filer issued, not from borrowed financing.
     """
     aggregates = (
         _debt_aggregate(bpp, "2.01"),
@@ -2431,8 +2431,8 @@ def standardize(
         eps_diluted=eps_diluted,
         eps_basic_null_reason=eps_basic_reason,
         eps_diluted_null_reason=eps_diluted_reason,
-        # Both slices travel together (ADR 0026). The chosen DRE is consolidated
-        # whenever the issuer files one, including banks (ADR 0054), so the
+        # Both slices travel together. The chosen DRE is consolidated
+        # whenever the issuer files one, including banks, so the
         # controller slice and CPC 41 disclosure reconcile on one lineage.
         cpc41=cpc41_disclosure,
         equity_total=_mul(_equity_total(bpp), bpp_s),
@@ -2489,7 +2489,7 @@ def _as_bank(
     ``gross_profit`` carries the bank's filed 3.03 intermediation result.
     ``ebit`` deliberately stays null: 3.05 is profit before tax, not earnings
     before interest and tax, and exposing it under an EBIT label was a category
-    error (ADR 0058). ``total_debt`` and all current/non-current balance-sheet
+    error. ``total_debt`` and all current/non-current balance-sheet
     splits stay ``None`` because the schema has no such lines — the calculator
     names those nulls inapplicable.
 
@@ -2513,7 +2513,7 @@ def _as_bank(
     accounting footprint of one hybrid instrument (its interest/redemption lines in
     the DFC/DMPL); "ponderado pelo risco"/RWA appears nowhere. The ratio lives only
     in the bank's Pillar 3 / gerenciamento-de-capital notes, which the mirror does
-    not ingest (ADR 0016), so it is left unpublished rather than added as a
+    not ingest, so it is left unpublished rather than added as a
     permanently-null column.
     """
     evidence = DebtCoverageEvidence(
@@ -2523,7 +2523,7 @@ def _as_bank(
     )
     return replace(
         base,
-        ebit=None,  # 3.05 is pre-tax profit, never EBIT (ADR 0058)
+        ebit=None,  # 3.05 is pre-tax profit, never EBIT
         # A bank files the CPC 03-labelled total directly at 1.01 and has no
         # current/non-current split from which to isolate broader investments.
         cash_equivalents=_cash_equivalents(bpa, bpa_s, AccountingRegime.BANK),
@@ -2634,7 +2634,7 @@ def _as_corporate(
         dep_amort=dep_amort,
         # CPC 03 eligibility is the line the issuer itself classifies as cash and
         # cash equivalents. The broader 1.01.02 investments remain visible but do
-        # not silently reduce net debt (ADR 0057).
+        # not silently reduce net debt.
         cash_equivalents=_cash_equivalents(bpa, bpa_s, AccountingRegime.CORPORATE),
         current_financial_investments=_mul(_by_code(bpa, "1.01.02"), bpa_s),
         current_assets=_mul(_by_code(bpa, "1.01"), bpa_s),
@@ -2679,7 +2679,7 @@ class MongoFundamentalsReader:
         # read off the statement, decides applicability). The CLI injects a
         # registry-backed resolver, unconditionally (#212).
         self._sector_resolver = sector_resolver
-        # Which registrant's filings to read (ADR 0030) — the same resolution, from
+        # Which registrant's filings to read — the same resolution, from
         # the same registry, that the sector one uses.
         self._registrant = registrant_resolver
         self._issuer = issuer_resolver
@@ -2947,7 +2947,7 @@ def _rank(
 def _dre_rank(
     payload: Mapping[str, Any], fetched: datetime
 ) -> tuple[int, int, int, datetime]:
-    """Prefer a consolidated DRE before comparing versions (ADR 0054).
+    """Prefer a consolidated DRE before comparing versions.
 
     CPC 41 requires the consolidated disclosure when both statement scopes
     exist. An individual-only amendment must therefore not displace an already

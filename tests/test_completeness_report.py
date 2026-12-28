@@ -1,4 +1,4 @@
-"""Completeness report: filed-account counts and sector anchors (plan §6)."""
+"""Completeness report: filed-account counts and sector anchors."""
 
 from datetime import UTC, datetime
 

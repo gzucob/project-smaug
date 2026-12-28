@@ -1,4 +1,4 @@
-"""Entry point shim: ``python -m smaug.ingest`` (plan §5).
+"""Entry point shim: ``python -m smaug.ingest``.
 
 Thin trigger for the batch collector; all wiring lives in ``entrypoints.cli``.
 """

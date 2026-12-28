@@ -26,7 +26,7 @@ from smaug.portfolio.domain.share_classes import (
 )
 
 # Ticker -> the registrant that files for it (``CD_CVM``), or ``None`` when the
-# ticker resolves nowhere. The mirror is keyed on the registrant (ADR 0030), so
+# ticker resolves nowhere. The mirror is keyed on the registrant, so
 # every reader of it takes one of these — registry-backed, unconditionally
 # (#212), exactly like ``SectorResolver``.
 RegistrantResolver = Callable[[str], str | None]
@@ -107,7 +107,7 @@ class CompanyIdentity:
     # callers can exclude it from analysis and the listed universe.
     ambiguous_cnpjs: tuple[str, ...] = field(default_factory=tuple)
     # The company's listed ON/PN classes (from the FCA securities member), whose
-    # prices summed capitalize it (ADR 0014). Empty when the FCA lists no plain
+    # prices summed capitalize it. Empty when the FCA lists no plain
     # ON/PN equity (e.g. a BDR- or unit-only line); the cap then stays null.
     share_classes: tuple[ShareClass, ...] = field(default_factory=tuple)
     # Underlying shares one unit of *this* ticker bundles, parsed from the FCA's

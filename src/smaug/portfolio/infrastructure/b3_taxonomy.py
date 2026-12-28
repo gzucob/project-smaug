@@ -1,7 +1,7 @@
 """B3's *Classificação Setorial*, from the exchange's own spreadsheet.
 
 The three-level economic taxonomy is a B3 artifact — CVM open data carries only
-the single coarse ``Setor_Atividade`` (ADR 0024). B3 exposes it three ways, and
+the single coarse ``Setor_Atividade``. B3 exposes it three ways, and
 the difference between them is the whole design here.
 
 **The spreadsheet is the label authority.** ``GetDownloadIndustryClassification``
@@ -17,8 +17,7 @@ spreadsheet at all. Eletrobras is there as ``AXIA``, and 30 of our 506 tickers
 ``GetDetail`` for a ``CD_CVM``, which never changes. Measured: 414 tickers from
 the spreadsheet, 444 with the fallback.
 
-Primary source plus fallback, the same shape ADR 0013 gives the price providers,
-and for the same reason: neither source is wrong, they are incomplete in
+Primary source plus fallback, because neither source is wrong, they are incomplete in
 different directions.
 
 ## What the fallback has to be corrected for

@@ -1,7 +1,7 @@
 """Sector enum + a coarse fallback from the CVM activity label.
 
 Phase 2 uses the sector to seed the regime fallback when a statement's own
-chart of accounts does not say (ADR 0015) — indicator applicability is decided
+chart of accounts does not say — indicator applicability is decided
 by the ``filed_regime`` read off the statement itself, not by this enum. Every
 ticker resolves its sector the same way, through the CVM FCA registry
 (``sector_from_cvm``, fed by ``CvmCompanyRegistry`` — #212): there is no
@@ -36,7 +36,7 @@ def sector_from_cvm(cvm_sector: str) -> Sector:
     The CVM's single activity label (e.g. "Papel e Celulose") folded to the
     five-value enum. It only has to be good enough to seed the display sector
     and the regime *fallback* — indicator applicability is decided by the
-    ``filed_regime`` read off the statement itself (ADR 0015), not by this. The
+    ``filed_regime`` read off the statement itself, not by this. The
     real B3 taxonomy replaces the enum in a follow-up (M2 taxonomy slice).
     """
     label = _fold(cvm_sector)

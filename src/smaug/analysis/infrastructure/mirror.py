@@ -4,7 +4,7 @@ One line, in one place, because getting it wrong is silent: a filter that names
 the wrong key returns an empty cursor, and an empty cursor reads as a company
 that filed nothing rather than as a query that asked the wrong question.
 
-The mirror is keyed on both the public source and the registrant (ADR 0030) —
+The mirror is keyed on both the public source and the registrant —
 ELET3, ELET5 and ELET6 share one filing, and one copy of it. A ticker whose
 registrant cannot be named falls back to the ticker key, which is what every CVM
 document had before the key moved. B3 modules keep the same registrant key but

@@ -237,7 +237,7 @@ def test_ttm_sums_isolated_flows_and_takes_latest_stocks() -> None:
 
 
 def test_ttm_sums_the_total_slice_flow_and_takes_its_stock_from_the_latest() -> None:
-    # ADR 0026: the consolidated-total slice travels like its controllers'
+    # The consolidated-total slice travels like its controllers'
     # sibling — the income total is a flow (summed), the equity total a stock.
     quarters = [
         replace(
@@ -258,8 +258,8 @@ def test_ttm_sums_the_total_slice_flow_and_takes_its_stock_from_the_latest() -> 
 
 
 def test_ttm_sums_the_bank_dre_lines_and_takes_the_loan_book_as_a_stock() -> None:
-    # The raw CVM lines remain available as statement facts even though ADR 0058
-    # forbids using them as substitutes for the regulatory ratio inputs. Expenses
+    # The raw CVM lines remain available as statement facts but
+    # must not be used as substitutes for the regulatory ratio inputs. Expenses
     # stay signed as filed — summing must not flip them.
     quarters = [
         replace(

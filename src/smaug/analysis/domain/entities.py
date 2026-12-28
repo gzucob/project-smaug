@@ -48,7 +48,7 @@ class TickerAnalysis:
 
     ticker: str
     # The B3 economic taxonomy (setor → subsetor → segmento), or the CVM
-    # single-level fallback for a ticker outside the snapshot (ADR 0024). Replaces
+    # single-level fallback for a ticker outside the snapshot. Replaces
     # the old five-value ``Sector`` enum, which survives only as an internal
     # regime hint on ``StandardizedFinancials``.
     classification: Classification
@@ -58,7 +58,7 @@ class TickerAnalysis:
     calculation_contract_version: str = LEGACY_CALCULATION_CONTRACT
     # The price the market multiples divide by: B3's last available close for the
     # view's valuation date. A closed year no longer mixes a mean price with a
-    # closing share count (ADR 0057).
+    # closing share count.
     price: Decimal | None = None
     # Exact B3 observation behind ``price``. A proven code succession may serve
     # another code than the requested ticker, so both fields are persisted.

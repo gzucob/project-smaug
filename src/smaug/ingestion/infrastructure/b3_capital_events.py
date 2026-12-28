@@ -12,7 +12,7 @@ dropped the member. B3's ``GetListedSupplementCompany`` carries no counts at all
 ``lastDatePrior`` is **the last session quoted on the old share base**. CVM files
 the approval, which precedes the market's repricing by weeks — BBAS3's 2024 split
 was approved on 2 February and traded split from 16 April. A price series has to
-be cut on the second date, not the first (ADR 0033).
+be cut on the second date, not the first.
 
 The two sources are complementary, not redundant, and neither is a superset:
 B3 lists **one** Bradesco bonus (2022) where CVM's file lists its 10% bonus in
@@ -21,14 +21,14 @@ B3 lists **one** Bradesco bonus (2022) where CVM's file lists its 10% bonus in
 
 Mirrored as filed, in B3's own vocabulary and number format (``7.900,00000000000``
 is pt-BR for 7900) — reading a percentage out of ``factor`` is an interpretation,
-and interpretation is Phase 2's (ADR 0016). The request and result record
+and interpretation is Phase 2's. The request and result record
 ``source="b3"`` because B3 published the payload; the CVM code below identifies
-the registrant and does not change its provenance (ADR 0055).
+the registrant and does not change its provenance.
 
 A trading root is not permanent identity. When a former root no longer answers,
 the source follows the composition root's CVM registrant code through B3
 ``GetDetail`` to the current root, then requires the current supplement to
-confirm that same registrant before admitting any row (ADR 0056).
+confirm that same registrant before admitting any row.
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ class B3CapitalEventSource:
         One row per event **per ISIN**, which is how B3 files it — BBAS3's split
         appears three times, once for each asset code the company has had. Kept
         as they come: which rows are one event is the reader's judgement, and the
-        mirror does not make it (ADR 0016).
+        mirror does not make it.
         """
         proof: B3ReusedRootProof | None = None
         try:

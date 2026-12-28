@@ -104,7 +104,7 @@ export function IndicatorDetail({
 
   const plottable = series.values.filter((v) => v !== null).length;
   // Switching basis is switching indicator: `roe` and `roe_total` are separate
-  // columns with their own series and their own doc (ADR 0026), so the toggle
+  // columns with their own series and their own doc, so the toggle
   // reuses the same path the picker takes.
   const pair = basisPair(spec.key);
 
@@ -378,7 +378,7 @@ export function IndicatorDetail({
 }
 
 /**
- * Which statement slice the modal is reading (ADR 0026).
+ * Which statement slice the modal is reading.
  *
  * Always visible for an indicator that has two, even when they happen to agree:
  * the reader has to know a choice exists — "17,3%" and "17,7%" are both correct

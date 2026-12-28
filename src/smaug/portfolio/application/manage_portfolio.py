@@ -1,4 +1,4 @@
-"""Manage the user's favorited tickers (#151, ADR 0049).
+"""Manage the user's favorited tickers (#151).
 
 Thin on purpose: the only rule this use case enforces is that a ticker offered
 to ``add`` at least has the *shape* of a B3 trading code — not that it is a

@@ -2,7 +2,7 @@
 
 Wires config -> Mongo -> source readers -> repository -> use cases, and renders
 results to stdout. No business logic lives here: the commands only assemble
-dependencies and call the use cases (plan §3.1 / ``src/smaug/AGENTS.md``).
+dependencies and call the use cases (``src/smaug/AGENTS.md``).
 """
 
 from __future__ import annotations
@@ -565,7 +565,7 @@ async def _ingestion_registry_identities(
     this call, resolves through a live FCA download/parse. A ticker that
     resolves nowhere is a user error — a typo, or a company CVM does not list.
     A known security outside current fundamental analysis is rejected separately,
-    naming its FCA type or trading end date (ADR 0053).
+    naming its FCA type or trading end date.
     """
     registry = CvmCompanyRegistry(
         http,
@@ -603,7 +603,7 @@ async def _registry_identities(
     this call, resolves through the pinned MongoDB FCA snapshot. A ticker that
     resolves nowhere is a user error — a typo, or a company CVM does not list.
     A known security outside current fundamental analysis is rejected separately,
-    naming its FCA type or trading end date (ADR 0053).
+    naming its FCA type or trading end date.
     """
     registry = MongoCompanyRegistry(inputs, year=fca_year or settings.cvm_fca_year)
     _configure_placeholder_recovery(registry, inputs, listings, archive=archive)
@@ -647,7 +647,7 @@ def _sector_resolver(
 def _registrant_resolver(
     identities: dict[str, CompanyIdentity],
 ) -> Callable[[str], str | None]:
-    """The registrant whose filings a ticker reads (``CD_CVM``, ADR 0030),
+    """The registrant whose filings a ticker reads (``CD_CVM``),
     resolved from the registry unconditionally (#212)."""
 
     def resolve(ticker: str) -> str | None:
@@ -706,7 +706,7 @@ def _listed_since_resolver(
 def _classes_resolver(
     identities: dict[str, CompanyIdentity],
 ) -> Callable[[str], tuple[ShareClass, ...]]:
-    """The listed ON/PN classes for the cap, from the FCA (ADR 0014, #212)."""
+    """The listed ON/PN classes for the cap, from the FCA (#212)."""
 
     def resolve(ticker: str) -> tuple[ShareClass, ...]:
         identity = identities.get(ticker)
@@ -844,7 +844,7 @@ def _per_share_rights_reason_resolver(
 
 
 def _unit_resolver(identities: dict[str, CompanyIdentity]) -> UnitResolver:
-    """Whether a ticker's FCA-resolved security type is a unit (ADR 0053)."""
+    """Whether a ticker's FCA-resolved security type is a unit."""
 
     def resolve(ticker: str) -> bool:
         identity = identities.get(ticker)
@@ -1465,7 +1465,7 @@ def _build_data_source(
         validation_reporter=validation_reporter,
     )
     # The same FRE ZIP also declares the corporate actions outright, which the
-    # share counts alone can only be guessed at (ADR 0027 guesses, and conflates
+    # share counts alone can only be guessed at (the inference conflates
     # a split with the issuance that follows it).
     events = CvmCapitalEventSource(
         http,
@@ -1478,7 +1478,7 @@ def _build_data_source(
     )
     # ...and B3 declares the same events without the counts, but *with* the last
     # session quoted on the old base — the two are complementary, and neither
-    # covers the other's years (ADR 0034).
+    # covers the other's years.
     exchange_events = B3CapitalEventSource(
         http,
         ticker_to_code=ticker_to_code,
@@ -1487,7 +1487,7 @@ def _build_data_source(
         reused_root_recovery=reused_root_recovery,
     )
     # ...and the cash it paid out, which no price file carries and which the
-    # third price basis is rebuilt from (ADR 0039).
+    # third price basis is rebuilt from.
     cash_dividends = B3CashDividendSource(
         http,
         ticker_to_code=ticker_to_code,
@@ -1934,7 +1934,7 @@ async def _ingest_one_year(
             modules=owed,
             run_id=run_id,
             # These modules hit live, per-ticker B3 endpoints
-            # (``GetListedSupplementCompany``, ADR 0034/ADR 0039); every other
+            # (``GetListedSupplementCompany``); every other
             # module reads this year's already-downloaded CVM archive from
             # memory and owes the call no pause at all (#214).
             paced_modules=frozenset(
@@ -2675,7 +2675,7 @@ async def _refresh_mirrored_prices(
     try:
         previous = await checkpoints.read()
         if previous is None:
-            # Imported analysis already represents the installed archives. Phase 8's
+            # Imported analysis already represents the installed archives. The
             # standalone filing rows may still be waiting for their first publication.
             previous = replace(
                 await inputs.checkpoint(), raw_id=None, section_sources=None
@@ -2863,10 +2863,10 @@ async def _security_resolvers(
 def _build_ingestion_archive(
     settings: Settings, http: httpx.AsyncClient, *, refresh: bool = False
 ) -> CotahistArchive:
-    """B3's quote series — the only thing that prices the analysis (ADR 0041).
+    """B3's quote series — the only thing that prices the analysis.
 
     One instance for the whole run: the share side reads the corporate-action
-    dates off it (ADR 0035) and the price side reads the closes, and they must
+    dates off it and the price side reads the closes, and they must
     not each stream the same gigabytes.
     """
     session = _source_session.get()
@@ -3087,22 +3087,22 @@ def _build_price_provider(
 
     One file answers both the live quote and the year history, so there is no
     chain here and no fallback: a company B3 does not list reads as a missing
-    price rather than as somebody else's number on another basis (ADR 0041).
+    price rather than as somebody else's number on another basis.
 
-    The succession is innermost because it decides *which sessions exist* (ADR
-    0042): a security that changed trading code has its earlier years filed under
+    The succession is innermost because it decides *which sessions exist*:
+    a security that changed trading code has its earlier years filed under
     the earlier code, and both bases above have to be derived from the joined
     series rather than from the tail of it. It reads the share history too, and
     for a different question than the restatement outside it: whether a seam the
     price does not carry across is a share-base move already dated, and so one
-    the sessions before it are restated by (ADR 0043).
+    the sessions before it are restated by.
 
     The share history wraps it because the exchange publishes what printed on the
-    tape while the counts it multiplies are restated onto today's base (ADR 0027)
+    tape while the counts it multiplies are restated onto today's base
     — the two have to meet on one base or every company that ever split is
     mispriced. Dividends first, restatement outermost: the third basis is the
-    second one with the cash put back, so both end up on the same share base
-    (ADR 0039).
+    second one with the cash put back, so both end up on the same share base.
+
     """
     return RestatedPriceProvider(
         DividendAdjustedPriceProvider(
@@ -3232,18 +3232,18 @@ async def _run_analyze(
                 strict=False,
             )
         # The reader keeps a five-value Sector (the internal regime hint); the
-        # stored analysis carries the B3 Classification (ADR 0024). Both are
+        # stored analysis carries the B3 Classification. Both are
         # built from the same resolved identities.
         registrant = _registrant_resolver(identities)
         # One reader, wired twice: the use case divides the per-share
         # indicators by its restated counts, and the price provider divides
-        # the as-traded price by the very same restatement (ADR 0027). The
+        # the as-traded price by the very same restatement. The
         # archive is built first because the reader dates that restatement
         # off it, and the price provider then shares the same instance.
         # One chain of trading codes per security, shared by the two readers
         # that must not disagree about it: the price averages the joined
         # sessions and the base-change reader dates the actions filed under
-        # the codes those sessions came from (ADR 0042).
+        # the codes those sessions came from.
         (
             siblings,
             names,
@@ -3292,7 +3292,7 @@ async def _run_analyze(
             validation_collection=mongo[settings.mongo_db]["ingestion_validations"],
             # The *candidates*, not the joined chain: a seam the price will
             # refuse is still the session an action took effect on, and this
-            # is the reader that dates it (ADR 0043).
+            # is the reader that dates it.
             base_changes=B3BaseChanges(archive, codes=succession.candidates),
             unit_composition_resolver=_unit_composition_resolver(identities),
             unit_resolver=units,
@@ -3506,7 +3506,7 @@ def doctor(
     nobody has named.
 
     Exits non-zero on any unclassified null. This is the exchange-scale coverage
-    gate, not a proof that non-null arithmetic is correct (ADR 0050). With no
+    gate, not a proof that non-null arithmetic is correct. With no
     flags, the command inspects the complete traded-code universe, the same
     scope selected explicitly by ``--all``.
     """
@@ -3585,7 +3585,7 @@ async def _run_doctor(
     if identity_matrix:
         output += "\n" + identity_matrix
     print(f"{format_fca_snapshot(snapshot)}\n{output}")
-    # The coverage gate (#169, ADR 0046): every named null is a fact about the
+    # The coverage gate (#169): every named null is a fact about the
     # world already; an unclassified one is a mapping bug or a cause nothing has
     # vocabularied yet, and at exchange scale that is the only finding a nine-
     # ticker fidelity fixture cannot see. The threshold is zero, not a share —
@@ -3637,7 +3637,7 @@ async def _run_taxonomy(*, write: bool) -> int:
 
 @app.command()
 def relink() -> None:
-    """Name the registrant on CVM documents mirrored before the key moved (ADR 0030).
+    """Name the registrant on CVM documents mirrored before the key moved.
 
     The readers filter the mirror by ``CD_CVM`` so a company's share classes read
     one filing instead of a copy each. Documents collected before that carry only
@@ -4006,7 +4006,7 @@ def format_relink(report: RelinkReport) -> str:
 
 
 def _format_collection_log(outcomes: list[FetchOutcome]) -> str:
-    """Human-readable collection log (plan §5.1)."""
+    """Human-readable collection log."""
     counts: dict[OutcomeStatus, int] = {}
     for outcome in outcomes:
         counts[outcome.status] = counts.get(outcome.status, 0) + 1
@@ -4024,7 +4024,7 @@ def _format_collection_log(outcomes: list[FetchOutcome]) -> str:
 
 
 def format_report(report: CompletenessReport) -> str:
-    """Render the completeness report as readable text (plan §6)."""
+    """Render the completeness report as readable text."""
     lines: list[str] = ["", "=== Completeness report ==="]
     for ticker_report in report.tickers:
         lines.extend(_format_ticker(ticker_report, report.depth_label))

@@ -1,8 +1,7 @@
 """In-process, synchronous event bus and the domain-event base type.
 
-Phase 1 has *no* subscribers — the bus exists so Phase 2 (analysis) can
-subscribe later without ingestion ever knowing it is there. Locking the
-pattern now keeps the contexts at zero coupling.
+Ingestion publishes here without knowing who listens, which keeps the contexts
+at zero coupling. Nothing subscribes today.
 """
 
 from __future__ import annotations
