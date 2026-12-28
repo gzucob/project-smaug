@@ -149,6 +149,8 @@ _TEXT_COMPONENT_RE = re.compile(
 
 def _kind_from_suffix(symbol: str) -> ShareKind | None:
     """ON/PN from a B3 ticker suffix (3 = ON, 4/5/6 = PN); ``None`` for a unit."""
+    if symbol.isdigit():  # a filed number such as the CVM registration, not a ticker
+        return None
     suffix = symbol[4:]  # B3 roots are four letters; the rest is the class number
     if suffix == "3":
         return ShareKind.COMMON
