@@ -87,6 +87,7 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
             "SHA256SUMS",
         } <= names
         assert "mongo.archive.xz" not in names
+        assert "schema.txt" not in names
         assert "unexpected.txt" not in names
         assert (
             json.loads(zipped.read(app + "mongo-seed.json"))["payload"]

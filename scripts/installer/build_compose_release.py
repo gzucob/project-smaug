@@ -139,7 +139,6 @@ def build_package(
         assertions.append(
             f"(SELECT version_num FROM alembic_version) IS DISTINCT FROM '{schema}'"
         )
-        (stage / "schema.txt").write_text(schema + "\n", encoding="utf-8")
         sql = "DO $$ BEGIN IF " + " OR ".join(assertions)
         sql += " THEN RAISE EXCEPTION 'snapshot coverage or schema mismatch'; "
         sql += "END IF; END $$;\n"

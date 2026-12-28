@@ -95,7 +95,7 @@ upload_verified() (
 )
 
 runtime="$stage/compose"
-gh run download "$CANDIDATE_RUN" --name release-internals --dir "$runtime"
+gh run download "$CANDIDATE_RUN" --name installer-compose --dir "$runtime"
 zip="$runtime/smaug-compose-$VERSION.zip"
 package="smaug-compose-$VERSION/app"
 [[ -s "$zip.sha256" && -s "$runtime/smaug-runtime.json.sha256" ]]

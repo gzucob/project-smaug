@@ -60,7 +60,6 @@ def _validate_release(package_dir: Path, code_digest_path: Path) -> ValidatedRel
         "mongo-seed.json",
         "verify.sql",
         "compose.yaml",
-        "schema.txt",
     }
     if not isinstance(files, dict) or not required <= files.keys():
         raise ValueError("Missing release files")

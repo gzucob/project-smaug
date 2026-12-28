@@ -34,6 +34,8 @@ jobs:
     env:
       RELEASE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
       SNAPSHOT_TAG: ${{ inputs.snapshot_tag || vars.SMAUG_SNAPSHOT_TAG }}
+      # Build records would show up as extra downloads.
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,14 +121,15 @@ jobs:
           echo "frontend=$FRONTEND_IMAGE" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.test_only }}
         with:
-          name: release-internals
+          name: installer-compose
           path: dist/compose/
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
           overwrite: true
-      # Testers get the same single ZIP a release offers, not a ZIP inside another.
+      # A test run offers one download: the same ZIP as a release, not wrapped in another.
       - uses: actions/upload-artifact@v7
         if: inputs.test_only
         id: download
@@ -153,19 +156,27 @@ jobs:
       contents: read
     steps:
       - uses: actions/download-artifact@v4
+        if: ${{ !inputs.test_only }}
         with:
-          name: release-internals
+          name: installer-compose
+      - uses: actions/download-artifact@v8
+        if: inputs.test_only
+        with:
+          name: smaug-compose-${{ needs.build.outputs.version }}.zip
+          skip-decompress: true
       - name: Install without registry credentials and probe the application
         env:
           VERSION: ${{ needs.build.outputs.version }}
           AUTO_PRICE_REFRESH: 'false'
+          TEST_ONLY: ${{ inputs.test_only }}
         run: |
           DOCKER_CONFIG=$(mktemp -d)
           export DOCKER_CONFIG
           # Keep user-installed CLI plugins discoverable without copying auth settings.
           jq -n --arg plugins "$HOME/.docker/cli-plugins" '{cliPluginsExtraDirs: [$plugins]}' > "$DOCKER_CONFIG/config.json"
           unset DOCKER_AUTH_CONFIG GH_TOKEN GITHUB_TOKEN
-          sha256sum --strict --check *.sha256
+          # Test runs have no sidecar; the download already checks the artifact digest.
+          if [[ "$TEST_ONLY" != true ]]; then sha256sum --strict --check ./*.sha256; fi
           unzip -q "smaug-compose-$VERSION.zip"
           cd "smaug-compose-$VERSION"
           (cd app && sha256sum --strict --check SHA256SUMS)
