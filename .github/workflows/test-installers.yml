@@ -3,10 +3,9 @@ name: Build Compose ZIP for testing
 on:
   workflow_dispatch:
     inputs:
-      snapshot_run_id:
-        description: Run ID of Stage a certified installer snapshot
+      snapshot_tag:
+        description: Tag of a published data snapshot. Empty uses the one selected for releases
         type: string
-        required: true
 
 permissions:
   contents: read
@@ -15,10 +14,9 @@ jobs:
   build:
     if: github.ref == 'refs/heads/develop'
     permissions:
-      actions: read
       contents: read
       packages: write
     uses: ./.github/workflows/release-candidate.yml
     with:
-      snapshot_run_id: ${{ inputs.snapshot_run_id }}
+      snapshot_tag: ${{ inputs.snapshot_tag }}
       test_only: true

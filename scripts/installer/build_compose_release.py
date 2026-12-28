@@ -58,7 +58,7 @@ def build_package(
     commit: str,
     backend: str,
     frontend: str,
-    mongo_release: str | None = None,
+    snapshot_tag: str,
     *,
     verified_manifest_sha256: str | None = None,
 ) -> Path:
@@ -67,9 +67,8 @@ def build_package(
         raise ValueError("Invalid release version")
     if not re.fullmatch(r"[a-f0-9]{40}", commit) or not version.endswith(commit[:12]):
         raise ValueError("Version must identify the commit")
-    mongo_release = mongo_release or version
-    if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}", mongo_release):
-        raise ValueError("Invalid Mongo snapshot release")
+    if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}", snapshot_tag):
+        raise ValueError("Invalid snapshot tag")
     contract = snapshot_contract(
         snapshot, verified_manifest_sha256=verified_manifest_sha256
     )
@@ -111,7 +110,7 @@ def build_package(
             raise ValueError("Unresolved Compose image")
         (stage / "compose.yaml").write_text(compose, encoding="utf-8")
         seed = {
-            "release": mongo_release,
+            "release": snapshot_tag,
             "payload": meta["payloads"][0],
             "mongo_major": contract["mongo_major"],
             "counts": meta["coverage"],
@@ -213,7 +212,9 @@ def main() -> None:
             type=Path if name in {"snapshot", "output"} else str,
         )
     parser.add_argument(
-        "--mongo-release", help="Release hosting the paired Mongo asset"
+        "--snapshot-tag",
+        required=True,
+        help="Release hosting the paired Mongo asset",
     )
     parser.add_argument(
         "--verified-manifest-sha256",
@@ -228,7 +229,7 @@ def main() -> None:
             args.commit,
             args.backend,
             args.frontend,
-            args.mongo_release,
+            args.snapshot_tag,
             verified_manifest_sha256=args.verified_manifest_sha256,
         )
     )

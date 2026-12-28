@@ -46,6 +46,7 @@ if ($LASTEXITCODE -ne 0) { throw "Certification failed. See $OutputRoot\$name-wo
 
 $output = Join-Path $OutputRoot $name
 Write-Host "Certified snapshot: $output"
+Write-Host "To publish it: uv run python scripts/snapshot/release.py publish '$output'"
 Get-ChildItem -LiteralPath $output | ForEach-Object {
     $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     Write-Host ('{0}  {1} ({2:N0} bytes)' -f $hash, $_.Name, $_.Length)

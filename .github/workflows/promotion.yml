@@ -65,7 +65,6 @@ jobs:
     if: needs.intent.outputs.mode == 'release'
     permissions:
       contents: read
-      actions: read
       packages: write
     uses: ./.github/workflows/release-candidate.yml
 
@@ -142,7 +141,7 @@ jobs:
       VERSION: ${{ needs.packages.outputs.version || needs.software.outputs.version }}
       BACKEND: ${{ needs.packages.outputs.backend }}
       FRONTEND: ${{ needs.packages.outputs.frontend }}
-      SNAPSHOT: ${{ vars.SMAUG_PREPARED_SNAPSHOT_RUN_ID }}
+      SNAPSHOT: ${{ needs.packages.outputs.snapshot }}
     steps:
       - name: Require checks for the selected promotion
         shell: bash
@@ -163,7 +162,6 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           reason=$(jq -c '.pull_request' "$GITHUB_EVENT_PATH" |
             jq -ce -f scripts/quality/promotion_intent.jq | jq -r '.reason')
-          if [[ "$MODE" == software ]]; then SNAPSHOT=''; fi
           jq -n --arg software "$SOFTWARE_DIGEST" --arg mode "$MODE" --arg tree "$tree" --arg tested "$GITHUB_SHA" \
             --arg version "$VERSION" --arg backend "$BACKEND" --arg frontend "$FRONTEND" \
             --arg snapshot "$SNAPSHOT" --arg reason "$reason" \

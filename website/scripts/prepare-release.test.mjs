@@ -10,7 +10,7 @@ function publishedRelease() {
   const tag = '2026.10.18-aaaaaaaaaaaa';
   const assets = [];
   const name = installerName(tag);
-  for (const file of [name, 'smaug-mongo.archive.xz', 'smaug-runtime.json']) {
+  for (const file of [name, 'smaug-runtime.json']) {
     for (const filename of [file, file + '.sha256']) {
       assets.push({ name: filename, state: 'uploaded', size: 100, browser_download_url: `${githubURL}/releases/download/${tag}/${filename}` });
     }

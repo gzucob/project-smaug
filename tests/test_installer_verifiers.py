@@ -16,7 +16,7 @@ def test_manual_dispatch_builds_one_compose_package() -> None:
     manual = yaml.safe_load((WORKFLOWS / "test-installers.yml").read_text())
     job = manual["jobs"]["build"]
     assert job["with"]["test_only"] is True
-    assert set(job["with"]) == {"snapshot_run_id", "test_only"}
+    assert set(job["with"]) == {"snapshot_tag", "test_only"}
     assert job["uses"] == "./.github/workflows/release-candidate.yml"
     workflow = (WORKFLOWS / "release-candidate.yml").read_text()
     assert "linux/amd64,linux/arm64" in workflow
@@ -26,9 +26,8 @@ def test_manual_dispatch_builds_one_compose_package() -> None:
     assert "windows-latest" not in workflow
     assert "gh release create" not in workflow
     stage = (WORKFLOWS.parents[1] / "scripts/quality/stage_release.sh").read_text()
-    for artifact in ("installer-compose", "installer-mongo-snapshot"):
-        assert f"name: {artifact}" in workflow
-        assert f"--name {artifact}" in stage
+    assert "name: installer-compose" in workflow
+    assert "--name installer-compose" in stage
 
 
 def test_installation_regression_uses_the_installed_frontend_url(
@@ -103,13 +102,14 @@ def test_candidate_reuses_verification_and_installs_anonymously() -> None:
     jobs = yaml.safe_load((WORKFLOWS / "release-candidate.yml").read_text())["jobs"]
     steps = jobs["build"]["steps"]
     by_id = {s["id"]: s for s in steps if "id" in s}
-    assert "distribution_snapshot.py verify " in by_id["snapshot"]["run"]
+    assert "snapshot/release.py fetch " in by_id["snapshot"]["run"]
     runtime = by_id["runtime"]
     assert (
         runtime["env"]["VERIFIED_MANIFEST"]
         == "${{ steps.snapshot.outputs.manifest_sha256 }}"
     )
     assert '--verified-manifest-sha256 "$VERIFIED_MANIFEST"' in runtime["run"]
+    assert '--snapshot-tag "$SNAPSHOT_TAG"' in runtime["run"]
     assert steps.index(by_id["snapshot"]) < steps.index(by_id["backend"])
 
     verify = jobs["verify"]

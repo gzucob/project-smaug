@@ -70,4 +70,21 @@ O manifesto atual usa o formato 3. Nele, a identidade das linhas das fontes vem 
 SHA-256 de cada arquivo original e das contagens de linhas. Snapshots dos formatos 1 (com um segundo
 recálculo) e 2 (com aprovação manual) continuam válidos.
 
-Para preparar o ZIP, siga o [guia de desenvolvimento](development.md).
+## Publicar
+
+Com o [GitHub CLI](https://cli.github.com/) autenticado:
+
+```sh
+uv run python scripts/snapshot/release.py publish .artifacts/snapshots/NOME
+```
+
+O comando verifica a pasta, cria uma pré-release com a tag
+`AAAA.MM.DD-REVISAO`, compara os tamanhos e os SHA-256 calculados pelo GitHub e
+grava a tag na variável `SMAUG_SNAPSHOT_TAG` do repositório. A partir daí, o
+workflow de teste e a próxima release usam esse snapshot. Para voltar a um
+snapshot anterior, publique novamente a pasta dele: os arquivos não são reenviados.
+
+Os arquivos ficam públicos. Não apague a pré-release de um snapshot usado por uma
+versão publicada: as novas instalações baixam o MongoDB dela.
+
+Para montar o pacote, siga o [guia de desenvolvimento](development.md).
