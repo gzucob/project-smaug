@@ -26,8 +26,8 @@ def test_manual_dispatch_builds_one_compose_package() -> None:
     assert "windows-latest" not in workflow
     assert "gh release create" not in workflow
     stage = (WORKFLOWS.parents[1] / "scripts/quality/stage_release.sh").read_text()
-    assert "name: installer-compose" in workflow
-    assert "--name installer-compose" in stage
+    assert "name: release-internals" in workflow
+    assert "--name release-internals" in stage
     # GitHub wraps every other artifact in a second ZIP.
     assert "archive: false" in workflow
 

@@ -154,13 +154,16 @@ def build_package(
         sql += "INSERT INTO refresh_checkpoint (id, archives, retry_tickers) "
         sql += "VALUES (1, '{}', '[]');\n"
         (stage / "verify.sql").write_text(sql, encoding="utf-8")
-        # Build hosts can check text out with CRLF; shell entrypoints need LF.
+        # Build hosts can check text out with either line ending. Shell entrypoints
+        # need LF, and cmd.exe only finds batch labels reliably with CRLF.
         for path in (*root.iterdir(), *stage.iterdir()):
             if path.is_file() and path.name not in {
                 "postgres.dump",
                 "snapshot-manifest.json",
             }:
                 data = path.read_bytes().replace(b"\r\n", b"\n")
+                if path.suffix == ".bat":
+                    data = data.replace(b"\n", b"\r\n")
                 path.write_bytes(data)
         files = {p.name: sha256(p) for p in sorted(stage.iterdir())}
         release = {

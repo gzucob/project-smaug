@@ -120,7 +120,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: installer-compose
+          name: release-internals
           path: dist/compose/
           compression-level: 0
           retention-days: 7
@@ -154,7 +154,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: installer-compose
+          name: release-internals
       - name: Install without registry credentials and probe the application
         env:
           VERSION: ${{ needs.build.outputs.version }}

@@ -139,7 +139,7 @@ descartáveis. Com o gate verde, instale o hook versionado com
 
 O workflow manual **Build Compose ZIP for testing** usa um snapshot publicado
 e gera em `develop` o mesmo ZIP de uma release. O link para baixá-lo fica no
-resumo da execução; o artefato `installer-compose` serve à promoção. O workflow
+resumo da execução; o artefato `release-internals` serve à promoção. O workflow
 usa tags de teste para as imagens e preserva as releases e o Pages. A validação restaura
 o PostgreSQL no Linux AMD64 e ARM64 com a sincronização automática desativada.
 O [guia do pacote](compose-release.md) descreve o build e os testes.
