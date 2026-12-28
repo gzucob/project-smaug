@@ -461,7 +461,8 @@ def test_result_export_excludes_personal_and_operational_rows(
     with builder.log:
         builder.dump_results("pg", tmp_path / "postgres.dump")
     command = stream.call_args.args[0]
-    assert "--schema=public" in command
+    # Selecting the schema would add a CREATE that every new database rejects.
+    assert not any(option.startswith("--schema") for option in command)
     for table in snapshot.EMPTY_TABLES:
         assert f"--exclude-table-data=public.{table}" in command
 

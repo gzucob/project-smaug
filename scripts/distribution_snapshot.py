@@ -513,7 +513,6 @@ class Builder:
                 "--compress=9",
                 "--no-owner",
                 "--no-acl",
-                "--schema=public",
                 "--no-comments",
                 *[f"--exclude-table-data=public.{table}" for table in EMPTY_TABLES],
             ],
