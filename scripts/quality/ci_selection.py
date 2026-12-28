@@ -139,7 +139,7 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             "scripts/compose-release/compose.yaml",
         }:
             compose = True
-        if path.startswith("scripts/installer/"):
+        if path.startswith(("scripts/installer/", "scripts/snapshot/")):
             required.add("quality")
         if path == "scripts/quality/stage_release.sh":
             required.update(("quality", "website"))

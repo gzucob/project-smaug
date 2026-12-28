@@ -1,7 +1,7 @@
-"""Export approved snapshots or explicitly run offline qualification.
+"""Certify public snapshots recomputed from the raw mirror.
 
-Export reads an approved pair under temporary write locks.
-Only the separate qualification commands build or restore databases.
+Certification calculates, exports and restores in disposable databases. It never
+reads the PostgreSQL results of the source installation.
 """
 
 from __future__ import annotations
@@ -13,9 +13,9 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
@@ -32,21 +32,21 @@ from smaug.analysis.domain.indicators import CALCULATION_CONTRACT_VERSION
 from smaug.shared.snapshot_contract import (
     PACKAGE_OVERHEAD_BYTES,
     PAYLOAD_NAMES,
-    Approval,
+    RELEASE_ASSET_LIMIT,
+    SNAPSHOT_FORMATS,
     Compatibility,
     Manifest,
     Payload,
-    check_compatibility,
     check_payload,
     compress_archive,
     digest_file,
     extract_archive,
-    read_manifest,
     require_validated,
     verify_manifest,
     verify_payloads,
     verify_postgres_payload,
 )
+from smaug.shared.source_inputs import current_revisions
 
 if not __package__ and __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -98,7 +98,7 @@ def compatibility() -> Compatibility:
 def frozen_mongo_archive(directory: Path) -> Path:
     """Check a certified input mirror without requiring its old SQL or runtime."""
     manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
-    if manifest.format_version not in (1, 2):
+    if manifest.format_version not in SNAPSHOT_FORMATS:
         raise ValueError("Unsupported source snapshot format")
     expected = compatibility()
     if (
@@ -311,52 +311,105 @@ class Builder:
             ]
         )
 
-    def clone_public(self, source: str, database: str, target: str) -> None:
-        # fsyncLock blocks every writer, including ones outside Smaug. It is
-        # always released, and never used on the user's PostgreSQL database.
-        self.mongo(source, "return db.adminCommand({fsync:1,lock:true});", database)
+    def current_artifacts(self, mongo: str, database: str = "smaug") -> list[str]:
+        """Name the source revisions that the analysis readers would select."""
+        documents = self.mongo(
+            mongo,
+            "return db.source_input_archives.find({parser_version:'source-inputs-v1',"
+            "validation:'zip-crc-and-lossless-row-layout-v1'},{_id:0})"
+            ".sort({observed_at:1,artifact_id:1}).toArray();",
+            database,
+        )
+        artifacts = {r.artifact_id for r in current_revisions(documents).values()}
+        if not artifacts:
+            raise ValueError("No admitted source revision")
+        return sorted(artifacts)
+
+    @contextmanager
+    def frozen_mongo(self, mongo: str, database: str) -> Iterator[None]:
+        """Block every writer, including those outside Smaug, and always release."""
+        # mongosh serializes BSON Long as an object with high/low words.
+        locked = self.mongo(
+            mongo,
+            "const r=db.adminCommand({fsync:1,lock:true});"
+            "return {ok:r.ok,lockCount:Number(r.lockCount)};",
+            database,
+        )
         try:
-            for collection in MONGO_COLLECTIONS:
-                command = [
-                    "docker",
-                    "exec",
-                    source,
-                    "mongodump",
-                    f"--db={database}",
-                    f"--collection={collection}",
-                    "--archive",
-                    "--gzip",
-                ]
-                with subprocess.Popen(
-                    command, stdout=subprocess.PIPE, stderr=self.log
-                ) as dump:
-                    try:
-                        subprocess.run(
-                            [
-                                "docker",
-                                "exec",
-                                "-i",
-                                target,
-                                "mongorestore",
-                                "--archive",
-                                "--gzip",
-                                "--stopOnError",
-                                f"--nsFrom={database}.*",
-                                "--nsTo=smaug.*",
-                            ],
-                            stdin=dump.stdout,
-                            stdout=self.log,
-                            stderr=self.log,
-                            check=True,
-                        )
-                    finally:
-                        if dump.stdout is not None:
-                            dump.stdout.close()
-                    if dump.wait() != 0:
-                        raise RuntimeError(f"Failed to copy {collection}")
+            if locked["lockCount"] != 1:
+                raise ValueError("MongoDB was already locked")
+            yield
         finally:
-            self.mongo(source, "return db.adminCommand({fsyncUnlock:1});", database)
+            self.mongo(mongo, "return db.adminCommand({fsyncUnlock:1}).ok;", database)
+
+    def clone_public(self, source: str, database: str, target: str) -> None:
+        """Copy the public mirror without superseded source revisions."""
+        with self.frozen_mongo(source, database):
+            query = json.dumps(
+                {"artifact_id": {"$in": self.current_artifacts(source, database)}}
+            )
+            self.copy_collection(source, database, target, "raw_ingestions")
+            self.copy_collection(source, database, target, "ingestion_validations")
+            self.copy_collection(
+                source, database, target, "source_input_archives", query
+            )
+        # Rows of an admitted revision are immutable, so the long copy needs no
+        # lock. Inspection rejects any revision whose rows are incomplete.
+        self.copy_collection(source, database, target, "source_input_rows", query)
         self.sanitize(target)
+
+    def copy_collection(
+        self,
+        source: str,
+        database: str,
+        target: str,
+        collection: str,
+        query: str | None = None,
+    ) -> None:
+        command = [
+            "docker",
+            "exec",
+            source,
+            "mongodump",
+            f"--db={database}",
+            f"--collection={collection}",
+            "--archive",
+            *([f"--query={query}"] if query else []),
+        ]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=self.log) as dump:
+            try:
+                subprocess.run(
+                    [
+                        "docker",
+                        "exec",
+                        "-i",
+                        target,
+                        "mongorestore",
+                        "--archive",
+                        "--stopOnError",
+                        "--numInsertionWorkersPerCollection=4",
+                        f"--nsFrom={database}.*",
+                        "--nsTo=smaug.*",
+                    ],
+                    stdin=dump.stdout,
+                    stdout=self.log,
+                    stderr=self.log,
+                    check=True,
+                )
+            finally:
+                if dump.stdout is not None:
+                    dump.stdout.close()
+            if dump.wait() != 0:
+                raise RuntimeError(f"Failed to copy {collection}")
+
+    def drop_superseded(self, mongo: str) -> None:
+        """Remove old revisions that an earlier certified archive still carries."""
+        query = json.dumps({"artifact_id": {"$nin": self.current_artifacts(mongo)}})
+        self.mongo(
+            mongo,
+            f"db.source_input_rows.deleteMany({query});"
+            f"return db.source_input_archives.deleteMany({query}).deletedCount;",
+        )
 
     def sanitize(self, mongo: str) -> None:
         # Raw payloads and lossless rows are public CVM/B3 facts, never rewritten.
@@ -402,14 +455,10 @@ class Builder:
         )
 
     # Server metadata combines counts, BSON hashes and external source documents.
-    def inspect(
-        self, mongo: str, postgres: str, *, approved: bool = False
-    ) -> dict[str, Any]:
+    def inspect(self, mongo: str, postgres: str) -> dict[str, Any]:
         metadata = self.mongo(
             mongo,
-            "const approved="
-            + json.dumps(approved)
-            + ";const names="
+            "const names="
             + json.dumps(MONGO_COLLECTIONS)
             + ";"
             + r"""
@@ -427,7 +476,6 @@ class Builder:
                     a.validation !== 'zip-crc-and-lossless-row-layout-v1' ||
                     !/^https:\/\/(dados.cvm.gov.br|bvmf.bmfbovespa.com.br)\//.test(
                         a.source_url)) throw Error('Unadmitted source archive');
-                if (approved) continue;
                 for (const [member,count] of Object.entries(a.member_counts)) {
                     const q={artifact_id:a.artifact_id,parser_version:a.parser_version,
                              member:member};
@@ -442,7 +490,7 @@ class Builder:
                     expected+=count;
                 }
             }
-            if (!approved && expected !== counts.source_input_rows)
+            if (expected !== counts.source_input_rows)
                 throw Error('Orphan source rows');
             return {coverage:counts,mongo_hashes:hashes.collections,
                     source_archives:archives, mongo_bytes:db.stats().storageSize+
@@ -477,7 +525,7 @@ class Builder:
                 self.sql(postgres, f"SELECT count(*) FROM {table}")
             )
         self.require_ticker_sections(postgres)
-        for table in () if approved else EMPTY_TABLES:
+        for table in EMPTY_TABLES:
             if int(self.sql(postgres, f"SELECT count(*) FROM {table}")):
                 raise ValueError(f"Private/operational state in {table}")
         if int(
@@ -509,11 +557,10 @@ class Builder:
         """,
             )
         )
-        if not approved:
-            metadata["disk_bytes"] = {
-                "mongo": self.disk_bytes(mongo, "/data/db"),
-                "postgres": self.disk_bytes(postgres, "/var/lib/postgresql/data"),
-            }
+        metadata["disk_bytes"] = {
+            "mongo": self.disk_bytes(mongo, "/data/db"),
+            "postgres": self.disk_bytes(postgres, "/var/lib/postgresql/data"),
+        }
         metadata["data_revision"] = hashlib.sha256(
             json.dumps([metadata["mongo_hashes"], sql_hashes], sort_keys=True).encode()
         ).hexdigest()
@@ -539,72 +586,6 @@ class Builder:
     def offline_checks(self, env: dict[str, str], log: str) -> None:
         self.command([str(Path(__file__)), "check-offline"], env, log)
 
-    @contextmanager
-    def frozen_pair(self, mongo: str, postgres: str) -> Iterator[None]:
-        """Hold writes on the approved databases only for the export."""
-        tables = ", ".join(
-            f"public.{name}"
-            for name in (*SQL_TABLE_ORDER, *EMPTY_TABLES, "alembic_version")
-        )
-        # psql rolls back on EOF. Never change database defaults or write rows.
-        with subprocess.Popen(
-            [
-                "docker",
-                "exec",
-                "-i",
-                postgres,
-                "psql",
-                "-XqAt",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-U",
-                "smaug",
-                "-d",
-                "smaug",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self.log,
-            text=True,
-        ) as session:
-            assert session.stdin is not None
-            assert session.stdout is not None
-            try:
-                session.stdin.write(
-                    f"BEGIN; LOCK TABLE {tables} IN SHARE MODE NOWAIT;\n"
-                    "SELECT 'locked';\n"
-                )
-                session.stdin.flush()
-                if session.stdout.readline().strip() != "locked":
-                    raise ValueError("Could not freeze PostgreSQL writers")
-                # mongosh serializes BSON Long as an object with high/low words.
-                locked = self.mongo(
-                    mongo,
-                    "const r=db.adminCommand({fsync:1,lock:true});"
-                    "return {ok:r.ok,lockCount:Number(r.lockCount)};",
-                )
-                if locked.get("ok") != 1:
-                    raise ValueError("Could not freeze MongoDB writers")
-                try:
-                    if locked.get("lockCount") != 1:
-                        raise ValueError("MongoDB was already locked")
-                    yield
-                    if session.poll() is not None:
-                        raise RuntimeError("Lost PostgreSQL lock")
-                finally:
-                    result = self.mongo(
-                        mongo,
-                        "const r=db.adminCommand({fsyncUnlock:1});"
-                        "return {ok:r.ok,lockCount:Number(r.lockCount)};",
-                    )
-                    if result.get("ok") != 1 or result.get("lockCount") != 0:
-                        raise RuntimeError("Check MongoDB lock state")
-            finally:
-                session.stdin.close()
-                session.wait()
-            if session.returncode:
-                raise RuntimeError("PostgreSQL lock session failed")
-
     def mongo_exclusions(self, mongo: str) -> list[str]:
         """Require real public collections and exclude every other namespace."""
         names = self.mongo(
@@ -616,51 +597,6 @@ class Builder:
         if not collections.issuperset(MONGO_COLLECTIONS):
             raise ValueError("Missing public MongoDB collection")
         return sorted({name for name, _ in names}.difference(MONGO_COLLECTIONS))
-
-    def check_public_source(self, mongo: str, postgres: str, schema: str) -> None:
-        """Check public namespaces and metadata without editing the source."""
-        self.mongo_exclusions(mongo)
-        if self.mongo(
-            mongo,
-            r"""
-            function privateField(value) {
-                if (typeof value === 'string')
-                    return /^(\/|[A-Za-z]:[\\/]|file:|\\\\)/.test(value);
-                if (!value || typeof value !== 'object') return false;
-                return Object.entries(value).some(([key,item]) =>
-                    /path|directory|cache_dir|hostname|username/i.test(key) ||
-                    privateField(item));
-            }
-            if (db.ingestion_validations.findOne({approval_note:{$ne:null}}))
-                return true;
-            for (const doc of db.source_input_archives.find({}, {_id:0}))
-                if (privateField(doc)) return true;
-            for (const doc of db.ingestion_validations.find())
-                if (privateField([doc.evidence,doc.observations,doc.findings]))
-                    return true;
-            for (const doc of db.raw_ingestions.find({}, {request:1}))
-                if (privateField(doc.request)) return true;
-            return false;
-        """,
-        ):
-            raise ValueError("Private ingestion metadata in approval database")
-        tables = self.sql(
-            postgres,
-            "SELECT relname FROM pg_class "
-            "WHERE relnamespace='public'::regnamespace "
-            "AND relkind IN ('r','p','v','m','f')",
-        )
-        if set(tables.splitlines()) != {
-            *SQL_TABLE_ORDER,
-            *EMPTY_TABLES,
-            "alembic_version",
-        }:
-            raise ValueError("Unexpected public schema tables")
-        if (
-            self.sql(postgres, "SELECT version_num FROM public.alembic_version")
-            != schema
-        ):
-            raise ValueError("Unexpected Alembic revision")
 
     def export(self, mongo: str, postgres: str, output: Path) -> None:
         # The isolated build has no app services. Make both DBs reject writes
@@ -675,7 +611,7 @@ class Builder:
     def dump_pair(self, mongo: str, postgres: str, output: Path) -> None:
         """Stream both logical dumps while the caller holds a stable revision."""
         # mongodump accepts repeated exclusions for a single database archive.
-        # Enumerate again under the write lock, never reuse the inventory list.
+        # Enumerate under the write lock so no other namespace can slip in.
         exclusions = self.mongo_exclusions(mongo)
         with subprocess.Popen(
             [
@@ -816,7 +752,7 @@ class Builder:
 
 
 def check_offline(*, histories: bool = False) -> None:
-    # Reuse the phase-4 boundary guard. No financial files or external network
+    # Reuse the profiler's boundary guard. No financial files or external network
     # are available to doctor, identity selection or the read repositories.
     from scripts.profile_analysis import deny_sources
 
@@ -838,9 +774,10 @@ def check_offline(*, histories: bool = False) -> None:
             raise SystemExit(status)
 
 
-def build(args: argparse.Namespace) -> None:
-    as_of = datetime.fromisoformat(args.as_of)
-    if as_of.tzinfo is None:
+def certify(args: argparse.Namespace) -> None:
+    """Publish the pair to its destination only after the restore is proven."""
+    as_of = args.as_of or datetime.now(UTC).isoformat(timespec="seconds")
+    if datetime.fromisoformat(as_of).tzinfo is None:
         raise ValueError("--as-of must include a timezone")
     if args.source_container and not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.source_container
@@ -848,156 +785,160 @@ def build(args: argparse.Namespace) -> None:
         raise ValueError("Invalid source container")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.source_database):
         raise ValueError("Invalid source database")
+    output = args.output.absolute()
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
     archive = (
         frozen_mongo_archive(args.source_snapshot)
         if args.source_snapshot is not None
         else None
     )
-    output = args.output.resolve()
-    output.mkdir(parents=True, exist_ok=False)
-    work = output.parent / (output.name + "-validation")
-    work.mkdir(exist_ok=False)
+    work = output.with_name(output.name + "-work")
+    pair = work / "pair"
+    pair.mkdir(parents=True)
+    # A stopped container must also remove its databases and release locks.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     builder = Builder(work)
-    with builder.resources():
-        mongo, postgres, env = builder.databases("build")
-        if archive is not None:
-            print("Restoring frozen source directly into the build MongoDB", flush=True)
-            builder.restore_mongo_archive(mongo, archive)
-            builder.sanitize(mongo)
-        else:
-            print("Copying public source collections into clean databases", flush=True)
-            builder.clone_public(args.source_container, args.source_database, mongo)
-        builder.command(["-m", "alembic", "upgrade", "head"], env, "migrations.log")
-        print("Computing the complete universe offline", flush=True)
-        builder.command(
-            [
-                "scripts/profile_analysis.py",
-                "--isolated",
-                "--as-of",
-                args.as_of,
-                "--output",
-                str(work / "analysis.json"),
-            ],
-            env,
-            "analysis.log",
-        )
-        # Daily series are a separate CLI calculation, also using only MongoDB.
-        builder.command(
-            [
-                str(Path(__file__)),
-                "prepare-histories",
-            ],
-            env,
-            "price-histories.log",
-        )
-        builder.offline_checks(env, "doctor-build.log")
-        # Empty machine-specific generations; the installer initializes its own.
-        builder.sql(postgres, "TRUNCATE ui_data_revision")
-        for name in builder.mongo(mongo, "return db.getCollectionNames();"):
-            if name not in MONGO_COLLECTIONS:
-                if builder.mongo(mongo, f"return db['{name}'].countDocuments();"):
-                    raise ValueError(f"Operational Mongo state: {name}")
-                builder.mongo(mongo, f"return db['{name}'].drop();")
-        print("Validating and exporting logical dumps", flush=True)
-        before = builder.inspect(mongo, postgres)
-        builder.export(mongo, postgres, output)
-        analysis = json.loads((work / "analysis.json").read_text())
-        if analysis["exit_status"] or analysis["verification_failures"]:
-            raise ValueError("Analysis validation failed")
-        payloads = [
-            Payload(
-                name=name,
-                size_bytes=(output / name).stat().st_size,
-                sha256=digest_file(output / name),
-            )
-            for name in PAYLOAD_NAMES
-        ]
-        images = {
-            name: builder.run(
-                [
-                    "docker",
-                    "inspect",
-                    "--format",
-                    "{{.Image}}",
-                    container,
-                ]
-            )
-            for name, container in (("mongo", mongo), ("postgres", postgres))
-        }
-        manifest = Manifest(
-            format_version=1,
-            created_at=datetime.now(UTC).isoformat(),
-            compatibility=compatibility(),
-            data_revision=before["data_revision"],
-            source_archives=before["source_archives"],
-            source_dates=before["source_dates"],
-            coverage=before["coverage"],
-            mongo_hashes=before["mongo_hashes"],
-            sql_hashes=before["sql_hashes"],
-            validation={
-                "analysis": public_validation(analysis),
-                "doctor_exit_status": 0,
-                "restore_verified": False,
-                "database_images": images,
-                "build_disk_bytes": before["disk_bytes"],
-                "build_storage_bytes": {
-                    "mongo": before["mongo_bytes"],
-                    "postgres": before["postgres_bytes"],
-                },
-            },
-            payloads=payloads,
-            native_size_budget_bytes=payloads[1].size_bytes + PACKAGE_OVERHEAD_BYTES,
-        )
-        manifest_path = output / "manifest.json"
-        manifest_path.write_text(manifest.model_dump_json(indent=2) + "\n")
-        verify_payloads(output, compatibility())
-        builder.retire(mongo, postgres)
-        complete_validation(builder, output, manifest)
+    try:
+        with builder.resources():
+            mongo, postgres, env = builder.databases("build")
+            if archive is not None:
+                print("Restoring the certified mirror", flush=True)
+                builder.restore_mongo_archive(mongo, archive)
+                builder.drop_superseded(mongo)
+                builder.sanitize(mongo)
+            else:
+                print("Copying the public mirror", flush=True)
+                builder.clone_public(args.source_container, args.source_database, mongo)
+            manifest = build_pair(builder, mongo, postgres, env, as_of, pair)
+            builder.retire(mongo, postgres)
+            prove_restore(builder, pair, manifest)
+        pair.rename(output)
+    except BaseException:
+        # Keep only the bounded logs of a rejected candidate.
+        shutil.rmtree(pair, ignore_errors=True)
+        for path in work.glob("*.jsonl"):
+            path.unlink()
+        print(f"Certification failed. Logs: {work}", file=sys.stderr, flush=True)
+        raise
+    shutil.rmtree(work)
+    print(f"Certified revision {manifest.data_revision}: {output}", flush=True)
 
 
-def complete_validation(builder: Builder, output: Path, manifest: Manifest) -> None:
-    manifest_path = output / "manifest.json"
-    (builder.work / "reference.json").write_text(
-        json.dumps(public_validation(manifest.validation["analysis"]), indent=2) + "\n"
-    )
-    restored_mongo, restored_pg, restored_env = builder.databases("restore")
-    print("Restoring into empty databases and comparing all public data", flush=True)
-    restored = builder.restore(restored_mongo, restored_pg, output)
-    after = builder.inspect(restored_mongo, restored_pg)
-    for key in ("coverage", "mongo_hashes", "sql_hashes", "data_revision"):
-        if getattr(manifest, key) != after[key]:
-            raise ValueError(f"Restore mismatch: {key}")
-    builder.offline_checks(restored_env, "doctor-restored.log")
-    # Full recomputation proves that restored results have no financial-file
-    # dependency; a third empty SQL database is used by the phase-4 profiler.
-    builder.sql(restored_pg, "CREATE DATABASE recomputed TEMPLATE template0")
-    recompute_env = dict(restored_env)
-    recompute_env["POSTGRES_URI"] = (
-        restored_env["POSTGRES_URI"].rsplit("/", 1)[0] + "/recomputed"
-    )
-    builder.command(
-        ["-m", "alembic", "upgrade", "head"],
-        recompute_env,
-        "recompute-migrations.log",
-    )
+def build_pair(
+    builder: Builder,
+    mongo: str,
+    postgres: str,
+    env: dict[str, str],
+    as_of: str,
+    output: Path,
+) -> Manifest:
+    """Calculate every published result from the mirror and export both databases."""
+    work = builder.work
+    builder.command(["-m", "alembic", "upgrade", "head"], env, "migrations.log")
+    print("Computing the complete universe offline", flush=True)
     builder.command(
         [
             "scripts/profile_analysis.py",
             "--isolated",
             "--as-of",
-            str(manifest.validation["analysis"]["as_of"]),
-            "--reference",
-            str(builder.work / "reference.json"),
+            as_of,
             "--output",
-            str(builder.work / "recomputed.json"),
+            str(work / "analysis.json"),
         ],
-        recompute_env,
-        "recomputed.log",
+        env,
+        "analysis.log",
     )
+    # Daily series are a separate CLI calculation, also using only MongoDB.
+    builder.command(
+        [
+            str(Path(__file__)),
+            "prepare-histories",
+        ],
+        env,
+        "price-histories.log",
+    )
+    builder.offline_checks(env, "doctor-build.log")
+    # Empty machine-specific generations; the installer initializes its own.
+    builder.sql(postgres, "TRUNCATE ui_data_revision")
+    for name in builder.mongo(mongo, "return db.getCollectionNames();"):
+        if name not in MONGO_COLLECTIONS:
+            if builder.mongo(mongo, f"return db['{name}'].countDocuments();"):
+                raise ValueError(f"Operational Mongo state: {name}")
+            builder.mongo(mongo, f"return db['{name}'].drop();")
+    print("Validating and exporting logical dumps", flush=True)
+    before = builder.inspect(mongo, postgres)
+    builder.export(mongo, postgres, output)
+    analysis = json.loads((work / "analysis.json").read_text())
+    if analysis["exit_status"] or analysis["verification_failures"]:
+        raise ValueError("Analysis validation failed")
+    if (output / PAYLOAD_NAMES[0]).stat().st_size >= RELEASE_ASSET_LIMIT:
+        raise ValueError("MongoDB archive exceeds the GitHub Releases asset limit")
+    payloads = [
+        Payload(
+            name=name,
+            size_bytes=(output / name).stat().st_size,
+            sha256=digest_file(output / name),
+        )
+        for name in PAYLOAD_NAMES
+    ]
+    images = {
+        name: builder.run(
+            [
+                "docker",
+                "inspect",
+                "--format",
+                "{{.Image}}",
+                container,
+            ]
+        )
+        for name, container in (("mongo", mongo), ("postgres", postgres))
+    }
+    manifest = Manifest(
+        format_version=3,
+        created_at=datetime.now(UTC).isoformat(),
+        compatibility=compatibility(),
+        data_revision=before["data_revision"],
+        source_archives=before["source_archives"],
+        source_dates=before["source_dates"],
+        coverage=before["coverage"],
+        mongo_hashes=before["mongo_hashes"],
+        sql_hashes=before["sql_hashes"],
+        validation={
+            "analysis": public_validation(analysis),
+            "doctor_exit_status": 0,
+            "restore_verified": False,
+            "database_images": images,
+            "build_disk_bytes": before["disk_bytes"],
+            "build_storage_bytes": {
+                "mongo": before["mongo_bytes"],
+                "postgres": before["postgres_bytes"],
+            },
+        },
+        payloads=payloads,
+        native_size_budget_bytes=payloads[1].size_bytes + PACKAGE_OVERHEAD_BYTES,
+    )
+    write_manifest(output, manifest)
+    return manifest
+
+
+def write_manifest(output: Path, manifest: Manifest) -> None:
+    (output / "manifest.json").write_text(manifest.model_dump_json(indent=2) + "\n")
+
+
+def prove_restore(builder: Builder, output: Path, manifest: Manifest) -> None:
+    """Restore into empty databases and compare every public row by hash."""
+    mongo, postgres, env = builder.databases("restore")
+    print("Restoring into empty databases and comparing all public data", flush=True)
+    restored = builder.restore(mongo, postgres, output)
+    after = builder.inspect(mongo, postgres)
+    for key in ("coverage", "mongo_hashes", "sql_hashes", "data_revision"):
+        if getattr(manifest, key) != after[key]:
+            raise ValueError(f"Restore mismatch: {key}")
+    builder.offline_checks(env, "doctor-restored.log")
     manifest.validation.update(
         restore_verified=True,
         restored_offline_doctor_exit_status=0,
-        restored_offline_recomputation_equivalent=True,
         import_measurement=restored,
         restored_disk_bytes=after["disk_bytes"],
         restored_storage_bytes={
@@ -1005,176 +946,39 @@ def complete_validation(builder: Builder, output: Path, manifest: Manifest) -> N
             "postgres": after["postgres_bytes"],
         },
     )
-    manifest_path.write_text(manifest.model_dump_json(indent=2) + "\n")
-    verify_payloads(output, compatibility())
-    print(manifest_path, flush=True)
-
-
-def validate_candidate(directory: Path, work: Path) -> None:
-    manifest = verify_payloads(directory, compatibility())
-    if manifest.format_version != 1:
-        raise ValueError("Only qualification candidates support full validation")
-    if manifest.validation.get("doctor_exit_status") != 0:
-        raise ValueError("Candidate lacks a successful construction diagnostic")
-    work.mkdir(parents=True, exist_ok=False)
-    builder = Builder(work.resolve())
-    with builder.resources():
-        complete_validation(builder, directory.resolve(), manifest)
-
-
-def approval_sources(args: argparse.Namespace) -> tuple[str, str]:
-    """Require explicit, distinct Docker targets for the approval environment."""
-    mongo, postgres = args.mongo, args.postgres
-    if mongo == postgres or any(
-        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value)
-        for value in (mongo, postgres)
-    ):
-        raise ValueError("Expected two distinct approval container names")
-    return mongo, postgres
-
-
-def database_images(builder: Builder, mongo: str, postgres: str) -> dict[str, str]:
-    """Pin the database images used by the approved pair."""
-    return {
-        name: builder.run(["docker", "inspect", "--format", "{{.Image}}", container])
-        for name, container in (("mongo", mongo), ("postgres", postgres))
-    }
-
-
-def inventory_approval(args: argparse.Namespace) -> None:
-    """Describe an upstream candidate without granting approval or exporting files."""
-    mongo, postgres = approval_sources(args)
-    contract = compatibility()
-    with tempfile.TemporaryDirectory() as scratch:
-        builder = Builder(Path(scratch))
-        with builder.log:
-            builder.check_public_source(mongo, postgres, contract.alembic_revision)
-            inventory = builder.inspect(mongo, postgres, approved=True)
-            print(
-                json.dumps(
-                    {
-                        "status": "pending",
-                        "approved_at": None,
-                        "compatibility": contract.model_dump(),
-                        "database_images": database_images(builder, mongo, postgres),
-                        "data_revision": inventory["data_revision"],
-                    },
-                    indent=2,
-                )
-            )
-
-
-def export_approved(args: argparse.Namespace) -> None:
-    """Export one approved pair without preparing or restoring any databases."""
-    raw = args.approval.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != args.approval_sha256:
-        raise ValueError("Approval differs from the trusted digest")
-    approval = Approval.model_validate_json(raw)
-    expected = compatibility()
-    check_compatibility(approval.compatibility, expected)
-    mongo, postgres = approval_sources(args)
-    output = args.output.absolute()
-    if output.exists() or output.is_symlink():
-        raise FileExistsError(output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
-        work = Path(scratch)
-        stage = work / "pair"
-        stage.mkdir()
-        builder = Builder(work)
-        with builder.log:
-            images = database_images(builder, mongo, postgres)
-            if images != approval.database_images:
-                raise ValueError("Unapproved database images")
-            with builder.frozen_pair(mongo, postgres):
-                builder.check_public_source(mongo, postgres, expected.alembic_revision)
-                inventory = builder.inspect(mongo, postgres, approved=True)
-                if inventory["data_revision"] != approval.data_revision:
-                    raise ValueError("Live pair differs from the approved revision")
-                builder.dump_pair(mongo, postgres, stage)
-        payloads = [
-            Payload(
-                name=name,
-                size_bytes=(stage / name).stat().st_size,
-                sha256=digest_file(stage / name),
-            )
-            for name in PAYLOAD_NAMES
-        ]
-        manifest = Manifest(
-            format_version=2,
-            created_at=datetime.now(UTC).isoformat(),
-            compatibility=approval.compatibility,
-            data_revision=approval.data_revision,
-            source_archives=inventory["source_archives"],
-            source_dates=inventory["source_dates"],
-            coverage=inventory["coverage"],
-            mongo_hashes=inventory["mongo_hashes"],
-            sql_hashes=inventory["sql_hashes"],
-            validation={
-                "database_images": images,
-                "approval": approval.model_dump(),
-                "approval_sha256": hashlib.sha256(
-                    approval.model_dump_json().encode()
-                ).hexdigest(),
-            },
-            payloads=payloads,
-            native_size_budget_bytes=payloads[1].size_bytes + PACKAGE_OVERHEAD_BYTES,
-        )
-        (stage / "manifest.json").write_bytes(
-            manifest.model_dump_json(indent=2).encode()
-        )
-        require_validated(read_manifest(stage, expected))
-        stage.rename(output)
-    print(output / "manifest.json")
+    write_manifest(output, manifest)
+    require_validated(verify_payloads(output, compatibility()))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    inventory = commands.add_parser(
-        "inventory", help="Describe a pending revision for upstream review"
+    create = commands.add_parser(
+        "certify", help="Recompute, export and prove a snapshot from the raw mirror"
     )
-    inventory.add_argument("--mongo", required=True)
-    inventory.add_argument("--postgres", required=True)
-    export = commands.add_parser("export", help="Export an approved pair")
-    export.add_argument("--mongo", required=True)
-    export.add_argument("--postgres", required=True)
-    export.add_argument("--approval", type=Path, required=True)
-    export.add_argument("--approval-sha256", required=True)
-    export.add_argument("--output", type=Path, required=True)
-    create = commands.add_parser("build", help="Full qualification with recomputation")
     source = create.add_mutually_exclusive_group(required=True)
-    source.add_argument("--source-container")
+    source.add_argument(
+        "--source-container", help="MongoDB container; its PostgreSQL is never read"
+    )
     source.add_argument(
         "--source-snapshot",
         type=Path,
-        help="Restore the MongoDB archive from a previously certified directory",
+        help="Recompute from the MongoDB archive of a certified directory",
     )
     create.add_argument("--source-database", default="smaug")
     create.add_argument("--output", type=Path, required=True)
-    create.add_argument("--as-of", required=True)
+    create.add_argument("--as-of", help="Financial clock with timezone; default: now")
     verify = commands.add_parser("verify")
     verify.add_argument("directory", type=Path)
     for name in ("verify-postgres", "verify-manifest"):
         pinned = commands.add_parser(name)
         pinned.add_argument("directory", type=Path)
         pinned.add_argument("--manifest-sha256", required=True)
-    validate = commands.add_parser(
-        "validate", help="Restore and recompute a qualification candidate"
-    )
-    validate.add_argument("directory", type=Path)
-    validate.add_argument("--work", type=Path, required=True)
     commands.add_parser("check-offline")
     commands.add_parser("prepare-histories")
     args = parser.parse_args()
-    if args.command == "inventory":
-        inventory_approval(args)
-    elif args.command == "export":
-        export_approved(args)
-    elif args.command == "build":
-        build(args)
-    elif args.command == "validate":
-        validate_candidate(args.directory, args.work)
+    if args.command == "certify":
+        certify(args)
     elif args.command in ("verify-postgres", "verify-manifest"):
         verifier = (
             verify_postgres_payload

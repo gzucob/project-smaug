@@ -12,6 +12,8 @@ from typing import IO, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+# 1: restored and recomputed; 2: human approval; 3: computed, restored and compared.
+SNAPSHOT_FORMATS = (1, 2, 3)
 PAYLOAD_NAMES = ("mongo.archive.xz", "postgres.dump")
 RELEASE_ASSET_LIMIT = 2 * 1024**3
 PACKAGE_OVERHEAD_BYTES = 128 * 1024**2
@@ -74,7 +76,7 @@ class Manifest(StrictModel):
     coverage: dict[str, int]
     mongo_hashes: dict[str, str]
     sql_hashes: dict[str, str]
-    # Phase-4 reports contain heterogeneous timing and coverage metadata.
+    # Analysis reports contain heterogeneous timing and coverage metadata.
     validation: dict[str, Any]
     payloads: list[Payload]
     # Preserve the serialized key in existing certified manifests.
@@ -146,7 +148,7 @@ def read_manifest(
     ):
         raise ValueError("Manifest differs from the certified snapshot")
     manifest = Manifest.model_validate_json(data)
-    if manifest.format_version not in (1, 2):
+    if manifest.format_version not in SNAPSHOT_FORMATS:
         raise ValueError("Unsupported snapshot format")
     check_compatibility(manifest.compatibility, expected)
     if [payload.name for payload in manifest.payloads] != list(PAYLOAD_NAMES):
@@ -196,12 +198,12 @@ def require_validated(manifest: Manifest) -> None:
         ):
             raise ValueError("Snapshot approval mismatch")
         return
-    if manifest.format_version != 1:
+    if manifest.format_version not in SNAPSHOT_FORMATS:
         raise ValueError("Unsupported snapshot format")
-    for key in (
-        "restore_verified",
-        "restored_offline_recomputation_equivalent",
-    ):
+    required = ["restore_verified"]
+    if manifest.format_version == 1:
+        required.append("restored_offline_recomputation_equivalent")
+    for key in required:
         if manifest.validation.get(key) is not True:
             raise ValueError("Snapshot has not completed restore verification")
     for key in ("doctor_exit_status", "restored_offline_doctor_exit_status"):
