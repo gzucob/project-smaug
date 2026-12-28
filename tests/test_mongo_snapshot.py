@@ -84,6 +84,36 @@ async def test_snapshot_import_streams_xz_to_parallel_restore(
     process.stdin.close.assert_called_once()
 
 
+async def test_snapshot_import_restores_each_joined_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = tmp_path / "mongo.archive.xz"
+    contents = [b"first", b"second" * 1000]
+    archive.write_bytes(b"".join(map(lzma.compress, contents)))
+    monkeypatch.setattr(seed, "CHUNK_BYTES", 50)
+    received: list[bytes] = []
+
+    async def spawn(*_args: object, **_options: object) -> MagicMock:
+        index = len(received)
+        received.append(b"")
+        process = MagicMock(returncode=0, wait=AsyncMock(return_value=0))
+        process.stdin.drain = AsyncMock()
+
+        def write(data: bytes) -> None:
+            received[index] += data
+
+        process.stdin.write.side_effect = write
+        return process
+
+    monkeypatch.setattr(seed.asyncio, "create_subprocess_exec", spawn)
+    await seed._import(archive, "mongodb://mongo", "smaug", None)
+    assert received == contents
+
+    archive.write_bytes(archive.read_bytes()[:-20])
+    with pytest.raises(SourceError, match="truncated"):
+        await seed._import(archive, "mongodb://mongo", "smaug", None)
+
+
 @pytest.mark.parametrize("rebuild", [False, True])
 async def test_snapshot_interruption_can_resume_or_rebuild(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rebuild: bool

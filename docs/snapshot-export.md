@@ -1,52 +1,73 @@
-# Exportar uma revisão homologada
+# Gerar um snapshot certificado
 
-Para reutilizar um par já aprovado, execute somente o comando `verify` abaixo.
-O formato 1 conserva as evidências de validação originais. O formato 2 vincula
-a exportação à aprovação anterior. Ambos exigem a mesma revisão Alembic, versões
-principais dos bancos e contratos de cálculo e leitura de fontes. O commit e o
-hash do produtor registram a origem. A imagem da aplicação continua vinculada
-ao código do release.
+Um snapshot certificado é uma pasta com `mongo.archive.xz`, `postgres.dump` e
+`manifest.json`. O comando `certify` calcula todos os resultados em um PostgreSQL
+vazio, lendo o espelho CVM/B3 do MongoDB. O PostgreSQL da instalação de origem
+não é lido, e a carteira pessoal e os estados operacionais ficam de fora.
 
-Para uma nova exportação, use contêineres Docker com bancos `smaug` e o
-esquema oficial. Uma instalação pessoal pode fornecer os dados públicos
-com autorização do responsável para a homologação e a janela de bloqueio.
-Confira o espaço no host e no Docker para os dumps e uma tabela em JSON por
-vez. Suspenda ingestão, atualizações e migrações durante a operação.
+Evite ingestões durante o processo. Uma atualização que altere o espelho faz a
+certificação falhar no fim. Para impedir a atualização automática, pare a API:
+`docker compose -p project-smaug-local stop backend`.
 
-O inventário e a exportação consideram apenas `raw_ingestions`,
-`ingestion_validations`, `source_input_archives` e `source_input_rows` no
-MongoDB. As quatro coleções são obrigatórias. O exportador recusa metadados
-privados detectados nelas e exclui as demais coleções do arquivo sem alterar
-a origem. O comando `inventory` usa `dbHash`, que pode bloquear escritas
-durante a leitura. Execute-o na revisão usada para homologar a base.
+## Windows
 
-```sh
-uv run --frozen python scripts/distribution_snapshot.py inventory \
-  --mongo approved-mongo --postgres approved-pg > pending.json
+Com o Docker Desktop e o MongoDB do `project-smaug-local` em execução:
+
+```powershell
+pwsh scripts/snapshot/certify.ps1
 ```
 
-O inventário lê a origem sem conceder aprovação. Após validar a revisão no
-processo de homologação, o responsável registra `status` como `approved` e
-`approved_at` em ISO 8601 com fuso, preservando os demais campos. Entrega o
-JSON em UTF-8 e seu SHA-256 por um canal confiável. O hash fornecido ao comando
-cobre os bytes do arquivo recebido. O manifesto inclui a aprovação e o hash da
-representação compacta gerada pelo modelo. Guarde a evidência original fora do
-Git. Um checksum isolado não comprova quem aprovou os dados.
+O script executa a certificação em um contêiner Linux e grava o resultado em
+`.artifacts/snapshots/`. Ele certifica o commit atual; alterações sem commit em
+código geram um aviso e ficam de fora.
+
+| Opção | Uso |
+|---|---|
+| `-SourceContainer` | Outro contêiner MongoDB com o espelho no banco `smaug` |
+| `-AsOf` | Data de referência do cálculo, em ISO 8601 com fuso. Padrão: agora |
+| `-OutputRoot` | Outra pasta de saída |
+
+## Linux
+
+É necessário acesso direto à rede bridge do Docker.
 
 ```sh
-uv run --frozen python scripts/distribution_snapshot.py export \
-  --mongo approved-mongo --postgres approved-pg \
-  --approval approved.json --approval-sha256 "$APPROVAL_SHA256" \
-  --output /data/snapshots/new-pair
-uv run --frozen python scripts/distribution_snapshot.py verify /data/snapshots/new-pair
+uv run --frozen python scripts/distribution_snapshot.py certify \
+  --source-container project-smaug-local-mongo-1 --output /data/snapshots/new
 ```
 
-A exportação bloqueia temporariamente as escritas nos dois bancos. O bloqueio
-do MongoDB afeta todo o servidor. Sob bloqueio, a operação confere a revisão
-lógica, atualiza a lista de exclusões do MongoDB e omite as linhas das tabelas
-pessoais e operacionais do PostgreSQL. Em caso de encerramento abrupto, confira
-o estado de `fsyncLock` no servidor antes de retomar as escritas. O destino deve
-ser novo. Os comandos históricos `build` e `validate` são exclusivos da
-qualificação completa e podem executar restaurações e cálculos financeiros.
+## Etapas
+
+1. Confere se o espelho está completo, contém somente fontes públicas, não tem
+   documentos pendentes de ingestão nem metadados privados. De cada fonte e ano,
+   seleciona a última revisão admitida, a mesma que a análise lê.
+2. Migra um PostgreSQL vazio, calcula o universo completo e as séries diárias
+   sem acesso a arquivos financeiros ou à rede externa, e executa o `doctor`.
+3. Exporta o PostgreSQL, restaura em outro banco vazio e compara a cobertura e
+   os hashes de todas as linhas.
+4. Exporta as coleções públicas do MongoDB sem as revisões substituídas, confere
+   as contagens e verifica se o espelho mudou desde o início.
+
+O destino só é criado depois da última etapa. Em caso de falha, a pasta
+`<destino>-work` conserva os logs, e os dumps rejeitados são removidos. Os bancos
+descartáveis são removidos nos dois casos.
+
+A certificação não altera documentos do MongoDB de origem nem restaura o dump do
+MongoDB. O instalador confere o SHA-256 e as contagens ao restaurá-lo. O arquivo
+reúne um dump comprimido por coleção, lidos em sequência pelo instalador.
+
+## Verificar e reutilizar
+
+```sh
+uv run --frozen python scripts/distribution_snapshot.py verify /data/snapshots/new
+```
+
+O snapshot pode ser reutilizado enquanto a revisão Alembic, o contrato de
+cálculo, o parser de fontes e as versões principais dos bancos forem os mesmos.
+O commit e o hash do produtor registram apenas a origem.
+
+O manifesto atual usa o formato 3. Nele, a identidade das linhas das fontes vem do
+SHA-256 de cada arquivo original e das contagens de linhas. Snapshots dos formatos 1 (com um segundo
+recálculo) e 2 (com aprovação manual) continuam válidos.
 
 Para preparar o ZIP, siga o [guia de desenvolvimento](development.md).

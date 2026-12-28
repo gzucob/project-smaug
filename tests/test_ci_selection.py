@@ -58,6 +58,7 @@ CONTRACT_JOBS = {"quality", "frontend", "installer"}
         ),
         (["scripts/installer/build_compose_release.py"], {"quality"}, False),
         (["scripts/distribution_snapshot.py"], {"quality"}, False),
+        (["scripts/snapshot/certify.sh"], {"quality"}, False),
         (["scripts/installer/stage_snapshot.py"], {"quality"}, False),
         (["scripts/quality/stage_release.sh"], {"quality", "website"}, False),
         (["docs/mcp.md", "tests/test_mcp_setup.py"], {"quality"}, False),
