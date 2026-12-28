@@ -97,36 +97,7 @@ class MongoShareholdingReader:
             if not await self._batch_is_usable(artifact_id):
                 return None
 
-        by_source_row: dict[str, Mapping[str, object]] = {}
-        for document in selected:
-            request = document["request"]
-            payload = document["payload"]
-            if not isinstance(request, Mapping) or not isinstance(payload, Mapping):
-                return None
-            source_row = _text(request.get("source_row"))
-            # Older mirror rows did not persist source_row for named holders.
-            # Their request still distinguishes the related holder when present.
-            if not source_row:
-                source_row = ":".join(
-                    (
-                        _text(request.get("shareholder_id")),
-                        _text(request.get("related_shareholder_id")),
-                    )
-                )
-            if not source_row.strip(":"):
-                return None
-            previous = by_source_row.get(source_row)
-            if previous is not None and previous != payload:
-                # Two artifacts claim different positions under the same filed
-                # identity. Do not choose one by ingestion order.
-                return None
-            by_source_row[source_row] = payload
-
-        parsed = tuple(_position(payload) for payload in by_source_row.values())
-        if any(position is None for position in parsed):
-            # Do not turn a malformed position into an apparently complete list.
-            return None
-        positions = tuple(position for position in parsed if position is not None)
+        positions = _filed_positions(selected)
         if not positions:
             return None
 
@@ -170,6 +141,47 @@ class MongoShareholdingReader:
         )
         # Legacy rows may predate durable batch validation.
         return report is None or report.get("status") == "accepted"
+
+
+def _filed_positions(
+    documents: list[Mapping[str, object]],
+) -> tuple[ShareholderPosition, ...]:
+    """Join the copies of one filing, or return nothing when they disagree.
+
+    CVM renumbers rows when it republishes an archive, and the mirror may hold a
+    filing once per archive. Only its content can identify a position.
+    """
+    rows: dict[tuple[str, str], ShareholderPosition] = {}
+    links: dict[tuple[str, str | None], dict[str, set[ShareholderPosition]]] = {}
+    for document in documents:
+        request = document["request"]
+        payload = document["payload"]
+        if not isinstance(request, Mapping) or not isinstance(payload, Mapping):
+            return ()
+        # Older mirror rows did not persist source_row for named holders.
+        # Their request still distinguishes the related holder when present.
+        source_row = _text(request.get("source_row")) or ":".join(
+            (
+                _text(request.get("shareholder_id")),
+                _text(request.get("related_shareholder_id")),
+            )
+        )
+        position = _position(payload)
+        # Do not turn a malformed position into an apparently complete list.
+        if not source_row.strip(":") or position is None:
+            return ()
+        artifact = _text(document.get("artifact_id"))
+        if rows.setdefault((artifact, source_row), position) != position:
+            return ()
+        link = (position.shareholder_id, position.related_shareholder_id)
+        links.setdefault(link, {}).setdefault(artifact, set()).add(position)
+    for copies in links.values():
+        # A later archive may store only the rows that changed, so a subset is
+        # consistent. Otherwise do not choose a version by ingestion order.
+        filed = max(copies.values(), key=len)
+        if any(not copy <= filed for copy in copies.values()):
+            return ()
+    return tuple(dict.fromkeys(rows.values()))
 
 
 def _filing_key(

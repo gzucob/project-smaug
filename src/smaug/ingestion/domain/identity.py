@@ -12,6 +12,12 @@ from typing import Any
 
 from smaug.ingestion.domain.entities import RawIngestion
 
+_ADAPTER_FIELDS = {
+    ("b3", "LISTING_B3"): "observed_at",
+    # CVM moves unchanged rows whenever it republishes the yearly archive.
+    ("cvm", "SHAREHOLDER_POSITION"): "source_row",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class FilingIdentity:
@@ -35,11 +41,12 @@ def filing_identity(ingestion: RawIngestion) -> FilingIdentity:
     """Build the stable identity for one parsed source filing."""
     request = ingestion.request
     payload = ingestion.payload
-    if ingestion.source == "b3" and ingestion.module == "LISTING_B3":
-        # This timestamp is added by our adapter, not published by B3. Preserve
-        # it in the stored snapshot while deduplicating identical source facts.
-        request = {key: value for key, value in request.items() if key != "observed_at"}
-        payload = {key: value for key, value in payload.items() if key != "observed_at"}
+    # Our adapters add these fields. Preserve them in the stored snapshot while
+    # deduplicating identical source facts.
+    added = _ADAPTER_FIELDS.get((ingestion.source, ingestion.module))
+    if added is not None:
+        request = {key: value for key, value in request.items() if key != added}
+        payload = {key: value for key, value in payload.items() if key != added}
     return FilingIdentity(
         source=ingestion.source,
         artifact_id=ingestion.artifact_id,

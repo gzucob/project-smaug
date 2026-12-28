@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 from pymongo import AsyncMongoClient
 
+from smaug.analysis.domain.shareholding import ShareholdingSnapshot
 from smaug.analysis.infrastructure.mongo_shareholding import MongoShareholdingReader
 from smaug.shared.source_inputs import SYNC_RUN_PREFIX
 from tests.test_mongo_capital import FakeCollection
@@ -157,3 +158,58 @@ async def test_reader_keeps_legacy_row_identity_without_batch_metadata() -> None
     assert snapshot is not None
     assert snapshot.artifact_id is None
     assert snapshot.direct_positions[0].shareholder_id == "10"
+
+
+def _copy(filing: dict[str, Any], artifact: str, row: int) -> dict[str, Any]:
+    payload = {**filing["payload"], "source_row": row}
+    return {
+        **filing,
+        "artifact_id": artifact,
+        "request": {**filing["request"], "source_row": row},
+        "payload": {**payload, "company_name": f"Name in {artifact}"},
+    }
+
+
+async def _read(documents: list[dict[str, Any]]) -> ShareholdingSnapshot | None:
+    return await MongoShareholdingReader(
+        FakeCollection(documents), registrant_resolver=lambda _: "9512"
+    ).latest("PETR4")
+
+
+@pytest.mark.parametrize("shift", [1, 155])
+async def test_republished_rows_are_not_new_or_conflicting_shareholders(
+    shift: int,
+) -> None:
+    second = _filing(2, holder="20")
+    second["payload"]["filed_fields"]["Acionista"] = "Outro"
+    original = [_copy(_filing(1), "first", 1), _copy(second, "first", 2)]
+    republished = [
+        _copy(_filing(1), "second", 1 + shift),
+        _copy(second, "second", 2 + shift),
+    ]
+
+    before = await _read(original)
+    after = await _read(original + republished)
+
+    assert before is not None
+    assert after is not None
+    assert [position.shareholder_id for position in after.positions] == ["10", "20"]
+    assert after.positions == before.positions
+    # An archive may have stored only the rows that looked different.
+    assert await _read(original + republished[1:]) == after
+
+
+async def test_separate_links_of_one_shareholder_remain_separate() -> None:
+    other = _filing(2)
+    other["payload"]["filed_fields"]["Quantidade_Total_Acoes_Circulacao"] = "10"
+    rows = [_copy(_filing(1), "first", 1), _copy(other, "first", 2)]
+    snapshot = await _read([*rows, _copy(other, "second", 9)])
+    assert snapshot is not None
+    assert len(snapshot.positions) == 2
+
+
+async def test_archives_with_different_positions_are_not_chosen_by_order() -> None:
+    changed = _filing(1)
+    changed["payload"]["filed_fields"]["Percentual_Total_Acoes_Circulacao"] = "20"
+    documents = [_copy(_filing(1), "first", 1), _copy(changed, "second", 9)]
+    assert await _read(documents) is None

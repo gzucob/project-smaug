@@ -25,6 +25,25 @@ def test_b3_listing_identity_ignores_local_observation_time_but_keeps_changes() 
     assert filing_identity(first) != filing_identity(amended)
 
 
+def test_shareholder_identity_ignores_the_row_moved_by_a_republication() -> None:
+    first = replace(
+        make_snapshot("PETR4", "SHAREHOLDER_POSITION", {}),
+        source="cvm",
+        request={"document_id": "1", "shareholder_id": "10", "source_row": 27451},
+        payload={"filed_fields": {"Acionista": "A"}, "source_row": 27451},
+    )
+    moved = replace(
+        first,
+        request={**first.request, "source_row": 27606},
+        payload={**first.payload, "source_row": 27606},
+    )
+    other_link = replace(
+        moved, payload={**moved.payload, "filed_fields": {"Acionista": "B"}}
+    )
+    assert filing_identity(first) == filing_identity(moved)
+    assert filing_identity(first) != filing_identity(other_link)
+
+
 def test_identity_ignores_fetch_time_and_dictionary_order() -> None:
     first = make_snapshot(
         "PETR4",
