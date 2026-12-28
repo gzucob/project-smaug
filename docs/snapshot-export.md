@@ -1,9 +1,13 @@
 # Gerar um snapshot certificado
 
 Um snapshot certificado é uma pasta com `mongo.archive.xz`, `postgres.dump` e
-`manifest.json`. O comando `certify` calcula todos os resultados a partir do
-espelho CVM/B3 do MongoDB. O PostgreSQL da instalação de origem não é lido, e a
-carteira pessoal e os estados operacionais ficam fora do snapshot.
+`manifest.json`. O comando `certify` calcula todos os resultados em um PostgreSQL
+vazio, lendo o espelho CVM/B3 do MongoDB. O PostgreSQL da instalação de origem
+não é lido, e a carteira pessoal e os estados operacionais ficam de fora.
+
+Evite ingestões durante o processo. Uma atualização que altere o espelho faz a
+certificação falhar no fim. Para impedir a atualização automática, pare a API:
+`docker compose -p project-smaug-local stop backend`.
 
 ## Windows
 
@@ -20,7 +24,6 @@ código geram um aviso e ficam de fora.
 | Opção | Uso |
 |---|---|
 | `-SourceContainer` | Outro contêiner MongoDB com o espelho no banco `smaug` |
-| `-SourceSnapshot` | Recalcular a partir do MongoDB de um snapshot certificado |
 | `-AsOf` | Data de referência do cálculo, em ISO 8601 com fuso. Padrão: agora |
 | `-OutputRoot` | Outra pasta de saída |
 
@@ -35,24 +38,23 @@ uv run --frozen python scripts/distribution_snapshot.py certify \
 
 ## Etapas
 
-1. Copia do espelho as quatro coleções públicas para um MongoDB descartável. De
-   cada fonte e ano, leva somente a última revisão admitida, a mesma que a
-   análise lê. Revisões substituídas continuam intactas na origem.
-2. Remove da cópia notas de aprovação e metadados de caminhos e máquina.
-3. Migra um PostgreSQL vazio, calcula o universo completo e as séries diárias
+1. Confere se o espelho está completo, contém somente fontes públicas, não tem
+   documentos pendentes de ingestão nem metadados privados. De cada fonte e ano,
+   seleciona a última revisão admitida, a mesma que a análise lê.
+2. Migra um PostgreSQL vazio, calcula o universo completo e as séries diárias
    sem acesso a arquivos financeiros ou à rede externa, e executa o `doctor`.
-4. Exporta os dois bancos e restaura o par em bancos vazios.
-5. Compara a cobertura e os hashes de todas as linhas públicas e executa o
-   `doctor` novamente.
+3. Exporta o PostgreSQL, restaura em outro banco vazio e compara a cobertura e
+   os hashes de todas as linhas.
+4. Exporta as coleções públicas do MongoDB sem as revisões substituídas, confere
+   as contagens e verifica se o espelho mudou desde o início.
 
 O destino só é criado depois da última etapa. Em caso de falha, a pasta
-`<destino>-work` conserva os logs e os dumps rejeitados são removidos. Os
-bancos descartáveis são removidos nos dois casos.
+`<destino>-work` conserva os logs, e os dumps rejeitados são removidos. Os bancos
+descartáveis são removidos nos dois casos.
 
-As escritas no MongoDB de origem ficam bloqueadas durante a cópia de
-`raw_ingestions`, `ingestion_validations` e `source_input_archives`. Se o
-processo for encerrado à força nesse intervalo, confira o estado de `fsyncLock`
-antes de retomar as escritas.
+A certificação não altera documentos do MongoDB de origem nem restaura o dump do
+MongoDB. O instalador confere o SHA-256 e as contagens ao restaurá-lo. O arquivo
+reúne um dump comprimido por coleção, lidos em sequência pelo instalador.
 
 ## Verificar e reutilizar
 
@@ -64,7 +66,8 @@ O snapshot pode ser reutilizado enquanto a revisão Alembic, o contrato de
 cálculo, o parser de fontes e as versões principais dos bancos forem os mesmos.
 O commit e o hash do produtor registram apenas a origem.
 
-O manifesto atual usa o formato 3. Snapshots dos formatos 1 (com um segundo
+O manifesto atual usa o formato 3. Nele, a identidade das linhas das fontes vem do
+SHA-256 de cada arquivo original e das contagens de linhas. Snapshots dos formatos 1 (com um segundo
 recálculo) e 2 (com aprovação manual) continuam válidos.
 
 Para preparar o ZIP, siga o [guia de desenvolvimento](development.md).

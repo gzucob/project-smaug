@@ -106,7 +106,24 @@ async def _download(
 async def _import(
     archive: Path, uri: str, database: str, workspace_lock: BinaryIO | None
 ) -> None:
+    """Restore each compressed archive in the file; older files hold only one."""
     logger.info("Restoring MongoDB snapshot documents and indexes")
+    with archive.open("rb") as source:
+        pending = await asyncio.to_thread(source.read, CHUNK_BYTES)
+        while pending:
+            pending = await _import_archive(
+                source, pending, uri, database, workspace_lock
+            )
+
+
+async def _import_archive(
+    source: BinaryIO,
+    pending: bytes,
+    uri: str,
+    database: str,
+    workspace_lock: BinaryIO | None,
+) -> bytes:
+    """Restore one archive and return the first bytes of the next one."""
     process = await asyncio.create_subprocess_exec(
         "mongorestore",
         "--uri",
@@ -125,8 +142,15 @@ async def _import(
     )
     assert process.stdin is not None
     try:
-        with lzma.open(archive, "rb") as decoded:
-            while data := await asyncio.to_thread(decoded.read, CHUNK_BYTES):
+        decoder = lzma.LZMADecompressor()
+        while not decoder.eof:
+            if decoder.needs_input and not pending:
+                pending = await asyncio.to_thread(source.read, CHUNK_BYTES)
+                if not pending:
+                    raise SourceError("MongoDB snapshot is truncated")
+            data = await asyncio.to_thread(decoder.decompress, pending, CHUNK_BYTES)
+            pending = b""
+            if data:
                 process.stdin.write(data)
                 await process.stdin.drain()
         process.stdin.close()
@@ -139,6 +163,7 @@ async def _import(
             except ProcessLookupError:
                 pass
             await process.wait()
+    return decoder.unused_data or await asyncio.to_thread(source.read, CHUNK_BYTES)
 
 
 async def restore_snapshot(
