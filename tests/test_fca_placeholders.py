@@ -9,6 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import httpx
+import pytest
 
 from smaug.analysis.domain.financials import SessionClose
 from smaug.ingestion.infrastructure.b3_listed_company import (
@@ -41,6 +42,11 @@ from smaug.portfolio.infrastructure.fca_placeholders import (
     QuoteClose,
     QuoteIdentity,
     QuoteSeries,
+)
+from smaug.shared.errors import (
+    SourceNotFoundError,
+    SourceTimeoutError,
+    SourceUnexpectedStatusError,
 )
 
 
@@ -672,3 +678,106 @@ async def test_recovered_class_is_merged_with_valid_classes_for_the_cnpj(
         "DTCY3",
         "DTCY4",
     }
+
+
+def _ordinary_company() -> OfficialRegistrant:
+    return OfficialRegistrant(
+        cvm_code="123",
+        cnpj="12.000.000/0001-00",
+        issuing_company="ABCD",
+        security_codes=(OfficialSecurityCode("ABCD3", "BRABCDACNOR0"),),
+    )
+
+
+def _ordinary_row() -> FcaPlaceholderRow:
+    return _row(
+        number=2,
+        cnpj="12.000.000/0001-00",
+        code="4030",
+        kind=InstrumentKind.COMMON_SHARE,
+        per_share_class=PerShareClass.ORDINARY,
+    )
+
+
+async def test_listing_older_than_the_tape_is_read_from_the_first_published_year() -> (
+    None
+):
+    class _PublishedYears(_YearArchive):
+        async def year(self, year: int) -> Mapping[str, QuoteSeries]:
+            if year < 1986:
+                raise SourceNotFoundError(f"missing_mirrored_source:COTAHIST:{year}")
+            return await super().year(year)
+
+    archive = _PublishedYears(
+        {2026: {"ABCD3": _Quote(date(2026, 2, 2), isin="BRABCDACNOR0", especi="ON")}}
+    )
+    result = await FcaPlaceholderRecovery(
+        _Resolver(_ordinary_company()),
+        archive,
+        snapshot_year=2026,
+        today=date(2026, 8, 1),
+    ).recover((replace(_ordinary_row(), listed_since=date(1973, 7, 9)),))
+
+    assert result.report.recovered[0].recovered_codes == ("ABCD3",)
+    assert result.report.recovered[0].window_start == date(1973, 7, 9)
+    assert archive.requested_years[0] == 1986
+
+
+async def test_listing_that_ended_before_the_tape_reads_no_year() -> None:
+    archive = _YearArchive({})
+    result = await FcaPlaceholderRecovery(
+        _Resolver(_ordinary_company()), archive, snapshot_year=2026
+    ).recover(
+        (
+            replace(
+                _ordinary_row(),
+                listed_since=date(1973, 7, 9),
+                trading_ended=date(1980, 1, 1),
+            ),
+        )
+    )
+
+    assert result.report.unresolved[0].reason == "code-not-observed-in-cotahist"
+    assert archive.requested_years == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "failures", "attempts", "recovered"),
+    [
+        (SourceTimeoutError("read timeout"), 2, 3, True),
+        (SourceUnexpectedStatusError(503, "unavailable"), 1, 2, True),
+        (SourceTimeoutError("read timeout"), 9, 3, False),
+        (SourceUnexpectedStatusError(400, "bad request"), 9, 1, False),
+        (B3CompanyResolutionError("coverage-established", "unlisted"), 9, 1, False),
+    ],
+)
+async def test_only_transient_registrant_failures_are_retried(
+    failure: Exception, failures: int, attempts: int, recovered: bool
+) -> None:
+    calls = 0
+    waits: list[float] = []
+
+    class _Flaky(_Resolver):
+        async def resolve_by_cvm(
+            self, cvm: str, *, cnpj: str | None = None
+        ) -> OfficialRegistrant:
+            nonlocal calls
+            calls += 1
+            if calls <= failures:
+                raise failure
+            return await super().resolve_by_cvm(cvm, cnpj=cnpj)
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    result = await FcaPlaceholderRecovery(
+        _Flaky(_ordinary_company()),
+        _Archive({"ABCD3": _Quote(date(2026, 2, 2), isin="BRABCDACNOR0", especi="ON")}),
+        snapshot_year=2026,
+        today=date(2026, 8, 1),
+        sleep=sleep,
+    ).recover((_ordinary_row(),))
+
+    assert calls == attempts
+    assert len(waits) == attempts - 1
+    assert bool(result.identities) is recovered

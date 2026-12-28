@@ -258,6 +258,8 @@ from smaug.portfolio.domain.company import (
 from smaug.portfolio.domain.fca_placeholders import (
     FcaPlaceholderFinding,
     FcaPlaceholderReport,
+    FcaPlaceholderRow,
+    FcaRecoveryResult,
 )
 from smaug.portfolio.domain.provenance import FCA_SOURCE, FcaSnapshotProvenance
 from smaug.portfolio.domain.sectors import Sector, sector_from_cvm
@@ -293,7 +295,10 @@ from smaug.portfolio.infrastructure.fca_placeholders import (
     OfficialSecurityCode,
     QuoteSeries,
 )
-from smaug.portfolio.infrastructure.fca_registry import FcaCompanyRegistry
+from smaug.portfolio.infrastructure.fca_registry import (
+    FcaCompanyRegistry,
+    PlaceholderRecoverer,
+)
 from smaug.portfolio.infrastructure.mongo_listing import MongoRegistrantResolver
 from smaug.portfolio.infrastructure.mongo_registry import (
     MongoCompanyRegistry,
@@ -379,7 +384,13 @@ def _retained_sources[**P](
                     "parameters": {
                         key: value
                         for key, value in bound.arguments.items()
-                        if key not in {"verbose", "concurrency", "retry_failure_ids"}
+                        if key
+                        not in {
+                            "verbose",
+                            "concurrency",
+                            "retry_failure_ids",
+                            "placeholder_recoveries",
+                        }
                     },
                 },
                 default=str,
@@ -487,6 +498,9 @@ def formulas(
 
 
 logger = get_logger("smaug.cli")
+
+# One preparation passes over the same FCA rows once per archive batch.
+type PlaceholderRecoveryCache = dict[tuple[FcaPlaceholderRow, ...], FcaRecoveryResult]
 
 _FAILED_STATUSES = frozenset(
     {OutcomeStatus.ERROR, OutcomeStatus.QUARANTINED, OutcomeStatus.ABORTED}
@@ -946,6 +960,7 @@ async def _run_prepare(state_file: Path) -> int:
 async def _source_preparation_steps() -> list[PreparationStep]:
     async with httpx.AsyncClient(timeout=60.0) as http:
         batches = preparation_batches(await CvmArchiveCatalog(http).discover())
+    recoveries: PlaceholderRecoveryCache = {}
     return [
         PreparationStep(
             batch.key,
@@ -959,6 +974,7 @@ async def _source_preparation_steps() -> list[PreparationStep]:
                 modules=batch.modules,
                 reused_root_recovery=batch.dataset == "B3",
                 allow_quarantined=batch.dataset == "B3",
+                placeholder_recoveries=recoveries,
             ),
         )
         for batch in batches
@@ -1593,6 +1609,7 @@ async def _run_ingest(
     allow_quarantined: bool = False,
     capital_subclass_targets: Mapping[int, tuple[CapitalSubclassBackfillTarget, ...]]
     | None = None,
+    placeholder_recoveries: PlaceholderRecoveryCache | None = None,
 ) -> int:
     settings = _ingestion_settings()
     tickers = tuple(dict.fromkeys(tickers))
@@ -1662,6 +1679,17 @@ async def _run_ingest(
                     http,
                     artifact_store,
                     fca_provenance=fca_provenance,
+                    recoverer=_universe_placeholder_recoverer(
+                        settings,
+                        http,
+                        MongoSourceInputs(
+                            client[settings.mongo_db]["source_input_archives"],
+                            client[settings.mongo_db]["source_input_rows"],
+                        ),
+                        placeholder_recoveries
+                        if placeholder_recoveries is not None
+                        else {},
+                    ),
                 )
                 if whole_exchange
                 else ()
@@ -1761,6 +1789,8 @@ async def _universe(
     http: httpx.AsyncClient,
     artifact_store: SourceArtifactStore | None = None,
     fca_provenance: list[FcaSnapshotProvenance] | None = None,
+    *,
+    recoverer: PlaceholderRecoverer | None,
 ) -> tuple[ListedCompany, ...]:
     """Every listed company from the current FCA snapshot (#109)."""
     registry = CvmCompanyRegistry(
@@ -1769,7 +1799,10 @@ async def _universe(
         cache_dir=settings.cvm_cache_dir,
         artifact_store=artifact_store,
     )
+    registry.set_placeholder_recoverer(recoverer)
     companies = await registry.companies()
+    if recoverer is not None:
+        _warn_unverified_placeholders(await registry.placeholder_report())
     if fca_provenance is not None:
         _remember_fca_provenance(fca_provenance, await registry.provenance())
     logger.info("Universe: %d listed companies", len(companies))
@@ -2920,6 +2953,55 @@ def _configure_ingestion_placeholder_recovery(
     )
 
 
+def _universe_placeholder_recoverer(
+    settings: Settings,
+    http: httpx.AsyncClient,
+    inputs: MongoSourceInputs,
+    cache: PlaceholderRecoveryCache,
+) -> PlaceholderRecoverer:
+    """Recover from live B3 listings, which the mirror lacks until they are collected.
+
+    Analysis resolves these companies through the mirrored ``LISTING_B3``, so the
+    collecting universe cannot depend on that record already being there.
+    """
+
+    async def recover(rows: tuple[FcaPlaceholderRow, ...]) -> FcaRecoveryResult:
+        if rows not in cache:
+            archive = _build_archive(inputs)
+            if rows:
+                await archive.preload()
+            cache[rows] = await FcaPlaceholderRecovery(
+                _B3RegistrantAdapter(
+                    B3ListedCompanyResolver(http, base_url=settings.b3_listed_base_url)
+                ),
+                _CotahistArchiveAdapter(archive),
+                snapshot_year=settings.cvm_fca_year,
+            )(rows)
+        return cache[rows]
+
+    return recover
+
+
+def _warn_unverified_placeholders(report: FcaPlaceholderReport) -> None:
+    """Name companies left out by a failed check rather than by evidence."""
+    unverified = sorted(
+        {
+            f"{finding.row.denom} ({finding.reason})"
+            for finding in report.unresolved
+            if finding.row.is_current
+            and (
+                finding.observed_codes
+                or finding.reason in {"b3-resolution-failed", "cotahist-unavailable"}
+            )
+        }
+    )
+    if unverified:
+        logger.warning(
+            "Left out of the universe without a verified B3 code: %s",
+            "; ".join(unverified),
+        )
+
+
 @dataclass(frozen=True)
 class _B3RegistrantAdapter:
     """Translate the existing B3 source into the portfolio boundary."""
@@ -3614,7 +3696,7 @@ def taxonomy(
 async def _run_taxonomy(*, write: bool) -> int:
     settings = get_settings()
     async with httpx.AsyncClient(timeout=30.0) as http:
-        companies = await _universe(settings, http)
+        companies = await _universe(settings, http, recoverer=None)
         fetched = await B3TaxonomySource(http, cache_dir=settings.cvm_cache_dir).fetch(
             companies
         )
