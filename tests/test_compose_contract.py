@@ -68,7 +68,7 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
         zipped.extractall(target)
     digest = tmp_path / "code_digest"
     digest.write_text(str(contract["code_sha256"]))
-    return target, digest
+    return target / archive.stem / builder.APP, digest
 
 
 def verify(package: tuple[Path, Path]) -> compose_contract.ValidatedRelease:
