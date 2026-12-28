@@ -11,8 +11,9 @@ aguarde a inicialização. No Linux também é possível usar Docker Engine com 
 plugin Docker Compose. Confira com `docker compose version`.
 
 Baixe o ZIP no [site do Smaug](https://gzucob.github.io/project-smaug/).
-Confira o SHA-256, extraia todo o conteúdo e abra um terminal na pasta extraída.
-Guarde a pasta, inclusive o diretório oculto `.smaug`, para as próximas execuções.
+Confira o SHA-256, extraia todo o conteúdo e abra um terminal na pasta
+`smaug-compose-VERSÃO`, onde estão os instaladores. Guarde a pasta inteira para as
+próximas execuções. A subpasta `app` contém os arquivos internos do Smaug.
 
 <!-- section:linux -->
 ### Linux e WSL
@@ -48,7 +49,7 @@ O Smaug fica disponível após restaurar e validar o PostgreSQL. Em segundo plan
 o Smaug baixa o arquivo do MongoDB na primeira sincronização, restaura os dados
 brutos e consulta CVM e B3, inclusive COTAHIST. As análises anteriores continuam
 disponíveis até a publicação dos novos resultados. Acompanhe pelo terminal com
-`docker compose -p smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch`.
+`docker compose -p smaug-compose -f app/.smaug/active.yaml run --rm --no-deps cli refresh-status --watch`.
 
 <!-- section:maintenance -->
 ### Atualização do software
@@ -65,26 +66,26 @@ o comando de atualização e mantenha os volumes para permitir a recuperação.
 
 O MCP consulta a API local diretamente. Você pode usar o MCP sem abrir o painel no navegador.
 Inicie os serviços do Smaug e o container MCP com
-`docker compose -p smaug-compose -f .smaug/active.yaml up -d mcp` na pasta da instalação.
-Para desligá-lo, use `docker compose -p smaug-compose -f .smaug/active.yaml stop mcp`.
+`docker compose -p smaug-compose -f app/.smaug/active.yaml up -d mcp` na pasta da instalação.
+Para desligá-lo, use `docker compose -p smaug-compose -f app/.smaug/active.yaml stop mcp`.
 Configure um servidor de transporte stdio no seu cliente. Use `docker`
 como executável e substitua o caminho abaixo pelo caminho absoluto do arquivo
-`.smaug/active.yaml` da instalação. No Windows use barras normais no JSON,
-por exemplo `C:/Smaug/.smaug/active.yaml`.
+`app/.smaug/active.yaml` da instalação. No Windows use barras normais no JSON,
+por exemplo `C:/Smaug/app/.smaug/active.yaml`.
 
 ```json
 {
   "mcpServers": {
     "smaug": {
       "command": "docker",
-      "args": ["compose", "-p", "smaug-compose", "-f", "/caminho/Smaug/.smaug/active.yaml", "exec", "-T", "mcp", "smaug-mcp"]
+      "args": ["compose", "-p", "smaug-compose", "-f", "/caminho/Smaug/app/.smaug/active.yaml", "exec", "-T", "mcp", "smaug-mcp"]
     }
   }
 }
 ```
 
 Para testar na pasta da instalação, execute
-`docker compose -p smaug-compose -f .smaug/active.yaml exec -T mcp smaug-mcp`.
+`docker compose -p smaug-compose -f app/.smaug/active.yaml exec -T mcp smaug-mcp`.
 O processo aguarda mensagens do cliente pela entrada padrão; cada conexão executa
 seu próprio processo no container ativo.
 

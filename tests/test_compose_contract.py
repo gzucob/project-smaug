@@ -54,7 +54,13 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
     )
     version = "2026.11.13-" + "a" * 12
     archive = builder.build_package(
-        source, tmp_path / "out", version, "a" * 40, "backend", "frontend"
+        source,
+        tmp_path / "out",
+        version,
+        "a" * 40,
+        "backend",
+        "frontend",
+        "2026.12.20-dddddddddddd",
     )
     target = tmp_path / "package"
     target.mkdir()
@@ -62,7 +68,7 @@ def package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
         zipped.extractall(target)
     digest = tmp_path / "code_digest"
     digest.write_text(str(contract["code_sha256"]))
-    return target, digest
+    return target / archive.stem / builder.APP, digest
 
 
 def verify(package: tuple[Path, Path]) -> compose_contract.ValidatedRelease:

@@ -119,9 +119,8 @@ class CvmShareholderPositionSource:
                 "document_id": row["document_id"],
                 "shareholder_id": shareholder_id or None,
                 "related_shareholder_id": row["related_shareholder_id"],
-                # A filing can contain multiple rows for one shareholder, such
-                # as separate links in a control chain. Keep each source row's
-                # identity so the append-only mirror does not collapse them.
+                # Provenance only: the row's content identifies it, because CVM
+                # renumbers rows whenever it republishes the archive.
                 "source_row": row["source_row"],
             }
             results.append(

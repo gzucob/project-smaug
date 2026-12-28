@@ -16,10 +16,10 @@ from scripts.installer.release_snapshot import ROOT, sha256, snapshot_contract
 ASSETS = ROOT / "scripts" / "compose-release"
 PIN = re.compile(r"^[a-z0-9./:_-]+@sha256:[a-f0-9]{64}$")
 TABLES = ("analysis_outcomes", "price_histories", "ticker_analysis", "ticker_sections")
-ASSET_NAMES = (
-    "compose.yaml",
-    "run.sh",
-    "run.ps1",
+# Users see only the launchers; everything they run lives in this subfolder.
+APP = "app"
+ASSET_NAMES = ("compose.yaml", "run.sh", "run.ps1")
+LAUNCHER_NAMES = (
     "install-windows.bat",
     "install-macos.command",
     "install-linux.sh",
@@ -58,7 +58,7 @@ def build_package(
     commit: str,
     backend: str,
     frontend: str,
-    mongo_release: str | None = None,
+    snapshot_tag: str,
     *,
     verified_manifest_sha256: str | None = None,
 ) -> Path:
@@ -67,9 +67,8 @@ def build_package(
         raise ValueError("Invalid release version")
     if not re.fullmatch(r"[a-f0-9]{40}", commit) or not version.endswith(commit[:12]):
         raise ValueError("Version must identify the commit")
-    mongo_release = mongo_release or version
-    if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}", mongo_release):
-        raise ValueError("Invalid Mongo snapshot release")
+    if not re.fullmatch(r"\d{4}\.\d{2}\.\d{2}-[a-f0-9]{12}", snapshot_tag):
+        raise ValueError("Invalid snapshot tag")
     contract = snapshot_contract(
         snapshot, verified_manifest_sha256=verified_manifest_sha256
     )
@@ -83,12 +82,16 @@ def build_package(
         validate_image(str(image))
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".compose-", dir=output) as temp:
-        stage = Path(temp)
+        root = Path(temp)
+        stage = root / APP
+        stage.mkdir()
+        for name in LAUNCHER_NAMES:
+            shutil.copyfile(ASSETS / name, root / name)
+        shutil.copyfile(ROOT / "LICENSE", root / "LICENSE")
         for name in ASSET_NAMES:
             shutil.copyfile(ASSETS / name, stage / name)
         shutil.copyfile(snapshot / "postgres.dump", stage / "postgres.dump")
         shutil.copyfile(snapshot / "manifest.json", stage / "snapshot-manifest.json")
-        shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")
         if sha256(stage / "snapshot-manifest.json") != contract["manifest_sha256"]:
             raise ValueError("Staged snapshot manifest differs from certification")
         meta = json.loads(
@@ -111,7 +114,7 @@ def build_package(
             raise ValueError("Unresolved Compose image")
         (stage / "compose.yaml").write_text(compose, encoding="utf-8")
         seed = {
-            "release": mongo_release,
+            "release": snapshot_tag,
             "payload": meta["payloads"][0],
             "mongo_major": contract["mongo_major"],
             "counts": meta["coverage"],
@@ -152,8 +155,11 @@ def build_package(
         sql += "VALUES (1, '{}', '[]');\n"
         (stage / "verify.sql").write_text(sql, encoding="utf-8")
         # Build hosts can check text out with CRLF; shell entrypoints need LF.
-        for path in stage.iterdir():
-            if path.name not in {"postgres.dump", "snapshot-manifest.json"}:
+        for path in (*root.iterdir(), *stage.iterdir()):
+            if path.is_file() and path.name not in {
+                "postgres.dump",
+                "snapshot-manifest.json",
+            }:
                 data = path.read_bytes().replace(b"\r\n", b"\n")
                 path.write_bytes(data)
         files = {p.name: sha256(p) for p in sorted(stage.iterdir())}
@@ -177,8 +183,10 @@ def build_package(
         )
         archive = output / f"smaug-compose-{version}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-            for path in sorted(stage.iterdir()):
-                info = zipfile.ZipInfo.from_file(path, path.name)
+            for path in sorted(p for p in root.rglob("*") if p.is_file()):
+                # One top-level folder keeps any extraction tool from scattering files.
+                name = f"{archive.stem}/{path.relative_to(root).as_posix()}"
+                info = zipfile.ZipInfo.from_file(path, name)
                 info.create_system = 3
                 executable = path.suffix in {".sh", ".command"}
                 info.external_attr = (0o100755 if executable else 0o100644) << 16
@@ -213,7 +221,9 @@ def main() -> None:
             type=Path if name in {"snapshot", "output"} else str,
         )
     parser.add_argument(
-        "--mongo-release", help="Release hosting the paired Mongo asset"
+        "--snapshot-tag",
+        required=True,
+        help="Release hosting the paired Mongo asset",
     )
     parser.add_argument(
         "--verified-manifest-sha256",
@@ -228,7 +238,7 @@ def main() -> None:
             args.commit,
             args.backend,
             args.frontend,
-            args.mongo_release,
+            args.snapshot_tag,
             verified_manifest_sha256=args.verified_manifest_sha256,
         )
     )

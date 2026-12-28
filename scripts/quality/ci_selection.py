@@ -81,7 +81,6 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             if path in {
                 ".github/workflows/release-candidate.yml",
                 ".github/workflows/release.yml",
-                ".github/workflows/prepared-snapshot.yml",
             }:
                 required.add("quality")
             if path == ".github/workflows/release.yml":
@@ -138,7 +137,7 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             "scripts/compose-release/compose.yaml",
         }:
             compose = True
-        if path.startswith("scripts/installer/"):
+        if path.startswith(("scripts/installer/", "scripts/snapshot/")):
             required.add("quality")
         if path == "scripts/quality/stage_release.sh":
             required.update(("quality", "website"))

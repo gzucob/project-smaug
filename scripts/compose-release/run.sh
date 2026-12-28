@@ -127,4 +127,4 @@ url="http://localhost:${WEB_PORT:-3000}"
 echo "Smaug is ready at $url"
 if [ "$(uname -s)" = Darwin ]; then open "$url" || true
 elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true; fi
-echo "Follow updates with docker compose --project-name smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch"
+echo "Follow updates with docker compose --project-name smaug-compose -f app/.smaug/active.yaml run --rm --no-deps cli refresh-status --watch"

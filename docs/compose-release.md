@@ -8,7 +8,7 @@ reference. The installed machine does not need Git, Python, Go, Node, or Buildx.
 
 Build the runtime image and release from identical sources (LF in CI). The
 verifier hashes the runtime files byte for byte. Building requires Buildx for
-registry inspection. Supply the full certified snapshot directory and the
+registry inspection. Supply the certified snapshot directory and the
 published multi-platform backend and frontend image references, pinned by
 index digest. The builder verifies both payloads against the certified manifest,
 checks compatibility with the checkout, inspects all four image indexes for Linux
@@ -20,23 +20,24 @@ on the same GitHub release for updates to work. The builder does not publish it.
 ```sh
 uv run --frozen python -m scripts.installer.build_compose_release \
   --snapshot /path/to/certified-snapshot --output /path/to/output \
+  --snapshot-tag 2026.12.28-1a52f5b5b328 \
   --version 2026.12.24-0123456789ab --commit 0123456789abcdef0123456789abcdef01234567 \
   --backend registry.example/backend@sha256:REPLACE_WITH_REAL_INDEX_DIGEST \
   --frontend registry.example/frontend@sha256:REPLACE_WITH_REAL_INDEX_DIGEST
 ```
 
-Compatible approved snapshots retain their original producer digest and may be
-reused across releases. See [export instructions](snapshot-export.md). The separate paired
-Mongo archive must be published as `smaug-mongo.archive.xz` before automatic mirror
-synchronization can finish. By default it is fetched from the candidate release.
-Pass `--mongo-release VERSION` when that certified archive already exists under
-another release. This builder does not publish it. Its certified size and hash are
-included in the package seed.
+Compatible snapshots retain their original producer digest and may be reused
+across releases. See the [certification and publication
+guide](snapshot-export.md). `--snapshot-tag` names the published snapshot that
+hosts the paired `smaug-mongo.archive.xz`. Automatic mirror synchronization
+downloads it from there. Its certified size and hash are included in the package
+seed.
 
 ## Install and update
 
 Verify the ZIP's SHA-256 sidecar before extracting it. Start Docker, extract the ZIP,
-then run the entrypoint for the operating system from a terminal in that directory.
+then run the entrypoint for the operating system from a terminal in the
+`smaug-compose-VERSION` folder. Its `app` subfolder holds the internal files.
 
 ```text
 Windows:  install-windows.bat
@@ -69,10 +70,10 @@ show the last successful completion time. The download uses certified bytes
 and calculation uses the selected ticker count. Stages without known totals
 show their name only.
 
-Run the following from the extracted ZIP directory:
+Run the following from the `smaug-compose-VERSION` folder:
 
 ```sh
-docker compose --project-name smaug-compose -f .smaug/active.yaml run --rm --no-deps cli refresh-status --watch
+docker compose --project-name smaug-compose -f app/.smaug/active.yaml run --rm --no-deps cli refresh-status --watch
 ```
 
 Omit `--watch` for one reading or add `--json` for the same fields as
@@ -124,9 +125,9 @@ After recovery, run update again to request a new attempt. If recovery fails,
 retain the installation volume and its backup, correct the reported problem and
 retry. Never run `down -v`. Do not start services manually during recovery.
 
-After an upgrade use `-f .smaug/active.yaml` with `--project-name smaug-compose`
+After an upgrade use `-f app/.smaug/active.yaml` with `--project-name smaug-compose`
 for Compose commands such as the refresh observer above. The original
 `compose.yaml` remains the bootstrap for the scripts. Start the MCP service
-with `docker compose -p smaug-compose -f .smaug/active.yaml up -d mcp`.
+with `docker compose -p smaug-compose -f app/.smaug/active.yaml up -d mcp`.
 Connect a client using `docker compose -p smaug-compose -f <absolute path to
-.smaug/active.yaml> exec -T mcp smaug-mcp`. Reconnect after service replacement.
+app/.smaug/active.yaml> exec -T mcp smaug-mcp`. Reconnect after service replacement.

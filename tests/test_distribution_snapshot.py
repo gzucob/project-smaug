@@ -7,11 +7,17 @@ import importlib.util
 import io
 import json
 import lzma
+import subprocess
 import sys
+from argparse import Namespace
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
+
+from smaug.shared.snapshot_contract import Approval
 
 # The release tooling is intentionally outside the installed application package.
 _SPEC = importlib.util.spec_from_file_location(
@@ -224,7 +230,7 @@ def test_rejects_symlink_payload(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("format_version", 3),
+        ("format_version", 4),
         ("data_revision", "0" * 64),
         ("native_size_budget_bytes", 2 * 1024**3),
     ],
@@ -248,102 +254,6 @@ def test_refuses_arbitrary_payload_paths(tmp_path: Path) -> None:
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="Unexpected snapshot payload"):
         snapshot.verify_payloads(tmp_path, expected)
-
-
-def test_frozen_source_uses_only_certified_mongo_across_runtime_revisions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    original = make_snapshot(tmp_path)
-    current = original.model_copy(
-        update={"code_sha256": "e" * 64, "alembic_revision": "0050"}
-    )
-    monkeypatch.setattr(snapshot, "compatibility", lambda: current)
-    mutate_manifest(
-        tmp_path,
-        "validation",
-        {
-            "restore_verified": True,
-            "restored_offline_recomputation_equivalent": True,
-            "doctor_exit_status": 0,
-            "restored_offline_doctor_exit_status": 0,
-        },
-    )
-    mongo, sql = (tmp_path / name for name in snapshot.PAYLOAD_NAMES)
-    sql.unlink()
-    assert snapshot.frozen_mongo_archive(tmp_path) == mongo
-
-    monkeypatch.setattr(
-        snapshot, "compatibility", lambda: current.model_copy(update={"mongo_major": 9})
-    )
-    with pytest.raises(ValueError, match="incompatible with the Mongo mirror"):
-        snapshot.frozen_mongo_archive(tmp_path)
-
-    monkeypatch.setattr(snapshot, "compatibility", lambda: current)
-    mongo.write_bytes(b"broken")
-    with pytest.raises(ValueError, match="Payload size mismatch"):
-        snapshot.frozen_mongo_archive(tmp_path)
-
-
-def test_integrity_failure_never_opens_restore_target(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    expected = make_snapshot(tmp_path)
-    (tmp_path / snapshot.PAYLOAD_NAMES[0]).write_bytes(b"broken")
-    builder = make_builder(tmp_path)
-    calls: list[str] = []
-    monkeypatch.setattr(snapshot, "compatibility", lambda: expected)
-    monkeypatch.setattr(builder, "mongo", lambda *_: calls.append("mongo"))
-    try:
-        with pytest.raises(ValueError, match="mismatch"):
-            builder.restore("target-mongo", "target-pg", tmp_path)
-        assert calls == []
-    finally:
-        builder.log.close()
-
-
-@pytest.mark.parametrize("mongo_empty", [True, False])
-def test_restore_refuses_populated_databases_before_import(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    mongo_empty: bool,
-) -> None:
-    expected = make_snapshot(tmp_path)
-    builder = make_builder(tmp_path)
-    imports: list[object] = []
-    monkeypatch.setattr(snapshot, "compatibility", lambda: expected)
-    monkeypatch.setattr(builder, "mongo", lambda *_: [] if mongo_empty else ["facts"])
-    monkeypatch.setattr(builder, "sql", lambda *_: "portfolio")
-    monkeypatch.setattr(builder, "stream", lambda *a, **kw: imports.append(a))
-    try:
-        with pytest.raises(ValueError, match="not empty"):
-            builder.restore("target-mongo", "target-pg", tmp_path)
-        assert imports == []
-    finally:
-        builder.log.close()
-
-
-def test_clone_releases_source_write_lock_after_copy_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    builder = make_builder(tmp_path)
-    lock_commands: list[str] = []
-    monkeypatch.setattr(
-        builder, "mongo", lambda _, command, *args: lock_commands.append(command)
-    )
-
-    def fail_copy(*args: object, **kwargs: object) -> None:
-        raise OSError("dump executable failed")
-
-    monkeypatch.setattr(snapshot.subprocess, "Popen", fail_copy)
-    try:
-        with pytest.raises(OSError, match="dump executable failed"):
-            builder.clone_public("frozen-source", "smaug", "clean-target")
-        assert "lock:true" in lock_commands[0]
-        assert "fsyncUnlock" in lock_commands[-1]
-    finally:
-        builder.log.close()
 
 
 def test_runtime_fingerprint_binds_schema_and_taxonomy_but_ignores_cache(
@@ -431,14 +341,13 @@ def test_xz_archive_preserves_logical_bytes_and_checks_integrity(
     path = tmp_path / "mongo.archive.xz"
     logical = b"public CVM/B3 facts with exact decimals and provenance\n" * 10000
     snapshot.compress_archive(io.BytesIO(logical), path)
-    output = io.BytesIO()
-    snapshot.extract_archive(path, output)
-    assert output.getvalue() == logical
+    with lzma.open(path) as restored:
+        assert restored.read() == logical
     corrupted = bytearray(path.read_bytes())
     corrupted[len(corrupted) // 2] ^= 1
     path.write_bytes(corrupted)
-    with pytest.raises(lzma.LZMAError, match="Corrupt"):
-        snapshot.extract_archive(path, io.BytesIO())
+    with lzma.open(path) as damaged, pytest.raises(lzma.LZMAError, match="Corrupt"):
+        damaged.read()
 
 
 def test_compression_never_requests_the_complete_archive_in_memory(
@@ -454,54 +363,40 @@ def test_compression_never_requests_the_complete_archive_in_memory(
     )
 
 
-def test_disk_sampling_retries_a_disappearing_temporary_relation(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    builder = make_builder(tmp_path)
-    attempts = 0
-
-    def walk(command: list[str]) -> str:
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise snapshot.subprocess.CalledProcessError(1, command)
-        return "1234 /data/db"
-
-    monkeypatch.setattr(builder, "run", walk)
-    try:
-        assert builder.disk_bytes("database", "/data/db") == 1234
-        assert attempts == 2
-    finally:
-        builder.log.close()
-
-
-def test_persistent_disk_sampling_failure_is_not_hidden(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    builder = make_builder(tmp_path)
-    attempts = 0
-
-    def walk(command: list[str]) -> str:
-        nonlocal attempts
-        attempts += 1
-        raise snapshot.subprocess.CalledProcessError(1, command)
-
-    monkeypatch.setattr(builder, "run", walk)
-    try:
-        with pytest.raises(snapshot.subprocess.CalledProcessError):
-            builder.disk_bytes("database", "/data/db")
-        assert attempts == 3
-    finally:
-        builder.log.close()
-
-
 def test_snapshot_directory_cannot_smuggle_other_data(tmp_path: Path) -> None:
     expected = make_snapshot(tmp_path)
     (tmp_path / "personal-portfolio.csv").write_text("private user data")
     with pytest.raises(ValueError, match="Unexpected files"):
         snapshot.verify_payloads(tmp_path, expected)
+
+
+def test_reads_previously_approved_exports_and_binds_their_evidence(
+    tmp_path: Path,
+) -> None:
+    expected = make_snapshot(tmp_path)
+    images = {"mongo": "sha256:" + "a" * 64, "postgres": "sha256:" + "b" * 64}
+    manifest = snapshot.verify_payloads(tmp_path, expected)
+    approval = Approval(
+        status="approved",
+        data_revision=manifest.data_revision,
+        compatibility=expected,
+        approved_at="2026-12-25T10:00:00Z",
+        database_images=images,
+    )
+    manifest.format_version = 2
+    manifest.source_archives = [{"dataset": "COTAHIST"}]
+    manifest.source_dates = {"last_analysis_period": "2026-01-01"}
+    manifest.validation = {
+        "approval": approval.model_dump(),
+        "approval_sha256": hashlib.sha256(
+            approval.model_dump_json().encode()
+        ).hexdigest(),
+        "database_images": images,
+    }
+    snapshot.require_validated(manifest)
+    manifest.validation["approval"]["data_revision"] = "f" * 64
+    with pytest.raises(ValueError, match="approval mismatch"):
+        snapshot.require_validated(manifest)
 
 
 def test_approval_cannot_be_replaced_by_legacy_flags(tmp_path: Path) -> None:
@@ -510,3 +405,253 @@ def test_approval_cannot_be_replaced_by_legacy_flags(tmp_path: Path) -> None:
     manifest = snapshot.verify_payloads(tmp_path, expected)
     with pytest.raises(ValueError, match="Approval"):
         snapshot.require_validated(manifest)
+
+
+def fake_dump(documents: int, status: int = 0) -> Any:
+    def popen(command: list[str], *, stdout: int, stderr: Any) -> Any:
+        name = next(a for a in command if a.startswith("--collection=")).split("=")[1]
+        stderr.write(f"done dumping `smaug.{name}` ({documents} documents)".encode())
+        return nullcontext(
+            Mock(stdout=io.BytesIO(name.encode()), wait=Mock(return_value=status))
+        )
+
+    return Mock(side_effect=popen)
+
+
+MIRROR = snapshot.Mirror(
+    archives=[{"artifact_id": "sha256:current"}],
+    coverage=dict.fromkeys(snapshot.MONGO_COLLECTIONS, 1),
+    state={"raw_ingestions": "a"},
+    hashes=dict.fromkeys(snapshot.MONGO_COLLECTIONS, "a" * 64),
+)
+
+
+def test_mirror_export_filters_old_revisions_and_joins_collection_archives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = make_builder(tmp_path)
+    popen = fake_dump(1)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    archive = tmp_path / "mongo.archive.xz"
+    with builder.log:
+        builder.dump_mirror("source", "smaug", MIRROR, archive)
+    with lzma.open(archive) as content:
+        assert content.read() == "".join(snapshot.MONGO_COLLECTIONS).encode()
+    query = '--query={"artifact_id": {"$in": ["sha256:current"]}}'
+    filtered = [query in call.args[0] for call in popen.call_args_list]
+    assert filtered == [False, False, True, True]
+
+
+@pytest.mark.parametrize(("documents", "status"), [(0, 0), (1, 1)])
+def test_incomplete_mirror_export_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, documents: int, status: int
+) -> None:
+    builder = make_builder(tmp_path)
+    monkeypatch.setattr(subprocess, "Popen", fake_dump(documents, status))
+    with builder.log, pytest.raises((ValueError, RuntimeError), match="export"):
+        builder.dump_mirror("source", "smaug", MIRROR, tmp_path / "mongo.archive.xz")
+
+
+def test_result_export_excludes_personal_and_operational_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = make_builder(tmp_path)
+    stream = Mock()
+    monkeypatch.setattr(builder, "stream", stream)
+    with builder.log:
+        builder.dump_results("pg", tmp_path / "postgres.dump")
+    command = stream.call_args.args[0]
+    # Selecting the schema would add a CREATE that every new database rejects.
+    assert not any(option.startswith("--schema") for option in command)
+    for table in snapshot.EMPTY_TABLES:
+        assert f"--exclude-table-data=public.{table}" in command
+
+
+def source_archive(artifact: str, year: int, **changes: object) -> dict[str, object]:
+    return {
+        "artifact_id": artifact,
+        "parser_version": "source-inputs-v1",
+        "dataset": "COTAHIST",
+        "year": year,
+        "price_basis": "as_traded",
+        "source_url": "https://bvmf.bmfbovespa.com.br/fixture",
+        "member_counts": {"tape": 1},
+        **changes,
+    }
+
+
+def inspect_archives(
+    builder: Any, monkeypatch: pytest.MonkeyPatch, archives: list[dict[str, object]]
+) -> Any:
+    counts = dict.fromkeys(snapshot.MONGO_COLLECTIONS, 1)
+    hashes = dict.fromkeys(snapshot.MONGO_COLLECTIONS[:3], "a" * 32)
+    monkeypatch.setattr(
+        builder, "mongo", Mock(side_effect=[8, archives, counts, hashes])
+    )
+    with builder.log:
+        return builder.inspect_mirror("source", "smaug")
+
+
+def test_mirror_selects_the_revisions_the_analysis_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mirror = inspect_archives(
+        make_builder(tmp_path),
+        monkeypatch,
+        [
+            source_archive("old", 2026),
+            source_archive("last-year", 2025),
+            source_archive("new", 2026),
+            source_archive("adjusted", 2026, price_basis="adjusted"),
+            source_archive("fca", 2026, dataset="FCA", price_basis=None),
+        ],
+    )
+    selected = [archive["artifact_id"] for archive in mirror.archives]
+    assert selected == ["last-year", "new", "fca"]
+    assert set(mirror.hashes) == set(snapshot.MONGO_COLLECTIONS)
+
+
+@pytest.mark.parametrize(
+    ("archives", "message"),
+    [
+        ([], "No admitted source"),
+        (
+            [source_archive("x", 2026, source_url="https://example.com/x.zip")],
+            "Unadmitted source",
+        ),
+    ],
+)
+def test_mirror_without_admitted_sources_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    archives: list[dict[str, object]],
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        inspect_archives(make_builder(tmp_path), monkeypatch, archives)
+
+
+@pytest.fixture
+def certification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Namespace, Mock]:
+    """Run the real orchestration with a double at the Docker boundary."""
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    contract = make_snapshot(reference)
+    monkeypatch.setattr(snapshot, "compatibility", lambda: contract)
+    monkeypatch.setattr(snapshot.signal, "signal", Mock())
+    output = tmp_path / "snapshots" / "new"
+    work = output.with_name("new-work")
+    builder = Mock(spec=snapshot.Builder, work=work)
+    builder.resources.return_value = nullcontext()
+    builder.inspect_mirror.return_value = MIRROR
+    builder.fingerprint.return_value = MIRROR.state
+    builder.postgres.side_effect = lambda name: name + "-pg"
+    builder.inspect_results.side_effect = lambda _: snapshot.Results(
+        hashes={"ticker_analysis": "d" * 64},
+        coverage={"ticker_analysis": 1},
+        dates={"last_analysis_period": "2026-01-01"},
+    )
+    builder.image.return_value = "sha256:" + "a" * 64
+
+    def command(args: list[str], env: dict[str, str], log: str) -> None:
+        (work / log).write_text("diagnostic")
+        if log == "analysis.log":
+            (work / "analysis.contract.jsonl").write_text("large export")
+            keys = (
+                "scope",
+                "contract_sha256",
+                "domain_sha256",
+                "coverage",
+                "excluded_fields",
+            )
+            report = dict.fromkeys(keys) | {
+                "as_of": args[args.index("--as-of") + 1],
+                "exit_status": 0,
+                "verification_failures": [],
+            }
+            (work / "analysis.json").write_text(json.dumps(report))
+
+    builder.command.side_effect = command
+    builder.dump_results.side_effect = lambda _, path: path.write_bytes(b"results")
+    builder.dump_mirror.side_effect = lambda *args: args[-1].write_bytes(b"mirror")
+    monkeypatch.setattr(snapshot, "Builder", Mock(return_value=builder))
+    args = Namespace(
+        source_container="mirror", source_database="smaug", output=output, as_of=None
+    )
+    return args, builder
+
+
+def test_certify_publishes_only_a_proven_pair(
+    certification: tuple[Namespace, Mock],
+) -> None:
+    args, builder = certification
+    snapshot.certify(args)
+    manifest = snapshot.verify_payloads(args.output, snapshot.compatibility())
+    snapshot.require_validated(manifest)
+    assert manifest.format_version == 3
+    assert manifest.validation["analysis"]["as_of"].endswith("+00:00")
+    assert [path.name for path in args.output.parent.iterdir()] == ["new"]
+    builder.environment.assert_called_once_with("mirror", "smaug", "build-pg")
+    assert builder.restore_results.call_args.args[0] == "restore-pg"
+
+
+@pytest.mark.parametrize(
+    "failure", ["restore", "doctor", "size", "concurrent ingestion", "interruption"]
+)
+def test_failed_certification_keeps_logs_without_a_candidate(
+    certification: tuple[Namespace, Mock],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    args, builder = certification
+    error: type[BaseException] = ValueError
+    if failure == "restore":
+        good = builder.inspect_results.side_effect("build-pg")
+        changed = snapshot.Results(good.hashes, {"ticker_analysis": 2}, good.dates)
+        builder.inspect_results.side_effect = [good, changed]
+    elif failure == "doctor":
+        error = subprocess.CalledProcessError
+        succeed = builder.command.side_effect
+
+        def command(args: list[str], env: dict[str, str], log: str) -> None:
+            succeed(args, env, log)
+            if log == "doctor.log":
+                raise subprocess.CalledProcessError(1, "doctor")
+
+        builder.command.side_effect = command
+    elif failure == "size":
+        monkeypatch.setattr(snapshot, "RELEASE_ASSET_LIMIT", 1)
+    elif failure == "concurrent ingestion":
+        builder.fingerprint.return_value = {"raw_ingestions": "changed"}
+    else:
+        error = KeyboardInterrupt
+        builder.dump_mirror.side_effect = error
+    with pytest.raises(error):
+        snapshot.certify(args)
+    assert not args.output.exists()
+    work = args.output.with_name("new-work")
+    assert (work / "analysis.log").exists()
+    assert not (work / "pair").exists()
+    assert not list(work.glob("*.jsonl"))
+
+
+def test_certify_never_overwrites_a_snapshot(
+    certification: tuple[Namespace, Mock],
+) -> None:
+    args, builder = certification
+    args.output.mkdir(parents=True)
+    with pytest.raises(FileExistsError):
+        snapshot.certify(args)
+    builder.inspect_mirror.assert_not_called()
+
+
+def test_certify_requires_an_unambiguous_financial_clock(
+    certification: tuple[Namespace, Mock],
+) -> None:
+    args, builder = certification
+    args.as_of = "2026-12-28T10:00:00"
+    with pytest.raises(ValueError, match="timezone"):
+        snapshot.certify(args)
+    builder.inspect_mirror.assert_not_called()

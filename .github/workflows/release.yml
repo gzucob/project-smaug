@@ -134,7 +134,8 @@ jobs:
                 curl -fsSL "$prefix/$archive.sha256" -o "$archive.sha256" &&
                 curl -fsSL "$prefix/$archive" -o "$archive" &&
                 sha256sum --strict --check "$archive.sha256" &&
-                curl -fsSIL "$prefix/smaug-mongo.archive.xz" -o /dev/null &&
+                snapshot=$(unzip -p "$archive" "${archive%.zip}/app/mongo-seed.json" | jq -er .release) &&
+                curl -fsSIL "${prefix%/*}/$snapshot/smaug-mongo.archive.xz" -o /dev/null &&
                 curl -fsSIL "$prefix/smaug-runtime.json" -o /dev/null; then
               exit 0
             fi

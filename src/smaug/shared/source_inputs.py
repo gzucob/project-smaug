@@ -1,7 +1,7 @@
 """Pin completed source revisions and read their immutable MongoDB rows."""
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -45,6 +45,19 @@ def _source_revision(doc: Mapping[str, Any]) -> SourceRevision:
     )
 
 
+def current_revisions(
+    docs: Iterable[Mapping[str, Any]],
+) -> dict[tuple[str, int], SourceRevision]:
+    """Keep the last admitted revision per dataset and year, oldest docs first."""
+    revisions = {}
+    for doc in docs:
+        if doc["dataset"] == "COTAHIST" and doc.get("price_basis") != "as_traded":
+            continue
+        revision = _source_revision(doc)
+        revisions[(revision.dataset, revision.year)] = revision
+    return revisions
+
+
 class MongoSourceInputs:
     """Select completed revisions once; never reacquire an unavailable source."""
 
@@ -72,16 +85,7 @@ class MongoSourceInputs:
                 .sort([("observed_at", 1), ("artifact_id", 1)])
                 .to_list(None)
             )
-            revisions = {}
-            for doc in docs:
-                if (
-                    doc["dataset"] == "COTAHIST"
-                    and doc.get("price_basis") != "as_traded"
-                ):
-                    continue
-                revision = _source_revision(doc)
-                revisions[(revision.dataset, revision.year)] = revision
-            self._revisions = revisions
+            self._revisions = current_revisions(docs)
         return self._revisions
 
     async def revision(

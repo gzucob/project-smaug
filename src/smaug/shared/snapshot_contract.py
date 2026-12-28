@@ -12,6 +12,8 @@ from typing import IO, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+# 1: restored and recomputed; 2: human approval; 3: computed from the mirror.
+SNAPSHOT_FORMATS = (1, 2, 3)
 PAYLOAD_NAMES = ("mongo.archive.xz", "postgres.dump")
 RELEASE_ASSET_LIMIT = 2 * 1024**3
 PACKAGE_OVERHEAD_BYTES = 128 * 1024**2
@@ -74,7 +76,7 @@ class Manifest(StrictModel):
     coverage: dict[str, int]
     mongo_hashes: dict[str, str]
     sql_hashes: dict[str, str]
-    # Phase-4 reports contain heterogeneous timing and coverage metadata.
+    # Analysis reports contain heterogeneous timing and coverage metadata.
     validation: dict[str, Any]
     payloads: list[Payload]
     # Preserve the serialized key in existing certified manifests.
@@ -87,15 +89,9 @@ def digest_file(path: Path) -> str:
 
 
 def compress_archive(source: IO[bytes], destination: Path) -> None:
-    """Compress a logical archive with bounded buffers and a 1 MiB dictionary."""
-    with lzma.open(destination, "wb", preset=1, check=lzma.CHECK_CRC64) as output:
+    """Append a compressed logical archive using a 1 MiB dictionary."""
+    with lzma.open(destination, "ab", preset=1, check=lzma.CHECK_CRC64) as output:
         shutil.copyfileobj(source, output, length=1024 * 1024)
-
-
-def extract_archive(source: Path, destination: IO[bytes]) -> None:
-    """Decode XZ as a stream; no extracted archive is retained on disk."""
-    with lzma.open(source, "rb") as archive:
-        shutil.copyfileobj(archive, destination, length=1024 * 1024)
 
 
 def verify_payloads(directory: Path, expected: Compatibility) -> Manifest:
@@ -146,7 +142,7 @@ def read_manifest(
     ):
         raise ValueError("Manifest differs from the certified snapshot")
     manifest = Manifest.model_validate_json(data)
-    if manifest.format_version not in (1, 2):
+    if manifest.format_version not in SNAPSHOT_FORMATS:
         raise ValueError("Unsupported snapshot format")
     check_compatibility(manifest.compatibility, expected)
     if [payload.name for payload in manifest.payloads] != list(PAYLOAD_NAMES):
@@ -196,14 +192,17 @@ def require_validated(manifest: Manifest) -> None:
         ):
             raise ValueError("Snapshot approval mismatch")
         return
-    if manifest.format_version != 1:
+    if manifest.format_version not in SNAPSHOT_FORMATS:
         raise ValueError("Unsupported snapshot format")
-    for key in (
-        "restore_verified",
-        "restored_offline_recomputation_equivalent",
-    ):
+    required = ["restore_verified"]
+    if manifest.format_version == 1:
+        required.append("restored_offline_recomputation_equivalent")
+    for key in required:
         if manifest.validation.get(key) is not True:
             raise ValueError("Snapshot has not completed restore verification")
-    for key in ("doctor_exit_status", "restored_offline_doctor_exit_status"):
+    diagnostics = ["doctor_exit_status"]
+    if manifest.format_version == 1:
+        diagnostics.append("restored_offline_doctor_exit_status")
+    for key in diagnostics:
         if manifest.validation.get(key) != 0:
             raise ValueError("Snapshot has not passed the offline diagnostic")
