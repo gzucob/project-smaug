@@ -3197,6 +3197,16 @@ async def _run_analyze(
                 fca_provenance=fca_provenance,
                 archive=archive,
             )
+        else:
+            identities = await _registry_identities(
+                settings,
+                inputs,
+                listings,
+                tickers,
+                fca_provenance=fca_provenance,
+                archive=archive,
+                strict=False,
+            )
         status = mongo[settings.mongo_db]["financial_disclosure_status"]
         ingestion_errors = (
             refresh_scope.ingestion_errors
@@ -3221,16 +3231,6 @@ async def _run_analyze(
                 blocked_issues[ticker] = PriceRefreshIssue(
                     ticker, "ingestion_deferred", AnalysisStatus.SKIPPED, reason, detail
                 )
-        else:
-            identities = await _registry_identities(
-                settings,
-                inputs,
-                listings,
-                tickers,
-                fca_provenance=fca_provenance,
-                archive=archive,
-                strict=False,
-            )
         # The reader keeps a five-value Sector (the internal regime hint); the
         # stored analysis carries the B3 Classification (ADR 0024). Both are
         # built from the same resolved identities.
