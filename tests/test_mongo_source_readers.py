@@ -12,6 +12,7 @@ from dataclasses import asdict, is_dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -23,6 +24,8 @@ from pymongo import AsyncMongoClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from smaug.analysis.domain.entities import TickerAnalysis
+from smaug.analysis.domain.incremental import RefreshScope
+from smaug.analysis.domain.outcomes import AnalysisStatus, NoAnalysisReason
 from smaug.analysis.infrastructure.b3_prices import CotahistArchive, _reduce
 from smaug.analysis.infrastructure.mongo_prices import MongoCotahistArchive
 from smaug.analysis.infrastructure.quote_series import B3BaseChanges, B3PriceProvider
@@ -45,7 +48,7 @@ from smaug.portfolio.infrastructure.mongo_registry import (
 from smaug.shared.config import Settings
 from smaug.shared.errors import SourceMalformedError, SourceNotFoundError
 from smaug.shared.source_inputs import MongoSourceInputs
-from tests.fakes import SourceInputCollection
+from tests.fakes import RecordingAnalysisRepository, SourceInputCollection
 
 
 class FrozenSources:
@@ -447,20 +450,20 @@ def frozen_raw() -> list[dict[str, Any]]:
     return docs
 
 
-async def run_composed_analysis(
+def compose_analysis(
     module: Any,
     source: FrozenSources,
     raw: SourceInputCollection,
     monkeypatch: pytest.MonkeyPatch,
     *,
     settings: Settings,
-    repository: Any | None = None,
+    store: Any,
     engine: Any | None = None,
     database: Any | None = None,
-) -> Any:
-    from tests.fakes import RecordingAnalysisRepository
-
-    store = repository or RecordingAnalysisRepository()
+    disclosure_status: SourceInputCollection | None = None,
+) -> AsyncMock:
+    """Wire the analysis to frozen inputs and return the section publisher."""
+    publish = AsyncMock(return_value=0)
 
     class Client:
         def __getitem__(self, name: str) -> Any:
@@ -471,7 +474,8 @@ async def run_composed_analysis(
                 "source_input_rows": source.rows,
                 "raw_ingestions": raw,
                 "ingestion_validations": SourceInputCollection(),
-                "financial_disclosure_status": SourceInputCollection(),
+                "financial_disclosure_status": disclosure_status
+                or SourceInputCollection(),
             }
 
         async def close(self) -> None:
@@ -513,13 +517,37 @@ async def run_composed_analysis(
     monkeypatch.setattr(module, "create_engine", lambda _: engine or Engine())
     if engine is None:
         monkeypatch.setattr(module, "create_session_factory", lambda _: None)
-        publish = AsyncMock(return_value=0)
         monkeypatch.setattr(module, "_publish_sections", publish)
     else:
         monkeypatch.setattr(
             module, "create_session_factory", lambda _: async_sessionmaker(engine)
         )
     monkeypatch.setattr(module, "SqlAlchemyAnalysisRepository", lambda _: store)
+    return publish
+
+
+async def run_composed_analysis(
+    module: Any,
+    source: FrozenSources,
+    raw: SourceInputCollection,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    settings: Settings,
+    repository: Any | None = None,
+    engine: Any | None = None,
+    database: Any | None = None,
+) -> Any:
+    store = repository or RecordingAnalysisRepository()
+    publish = compose_analysis(
+        module,
+        source,
+        raw,
+        monkeypatch,
+        settings=settings,
+        store=store,
+        engine=engine,
+        database=database,
+    )
     result = await module._run_analyze((), whole_exchange=True)
     assert result == 0
     if engine is None:
@@ -556,6 +584,164 @@ async def test_full_composed_analysis_matches_frozen_reference_without_sources(
     assert analysis_contract(store) == expected
 
 
+def count_identity_resolutions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, ...]]:
+    calls: list[tuple[str, ...]] = []
+    resolve_all = MongoCompanyRegistry.resolve_all
+
+    async def counted(self: MongoCompanyRegistry, tickers: Any) -> Any:
+        calls.append(tuple(tickers))
+        return await resolve_all(self, tickers)
+
+    monkeypatch.setattr(MongoCompanyRegistry, "resolve_all", counted)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("tickers", "whole_exchange", "deferred", "resolved", "saved", "skipped"),
+    [
+        (("PETR4",), False, False, ("PETR4",), {"PETR4"}, {}),
+        (
+            ("PETR4", "XXXX3"),
+            False,
+            False,
+            ("PETR4", "XXXX3"),
+            {"PETR4"},
+            {"XXXX3": NoAnalysisReason.UNRESOLVED_SECURITY_IDENTITY},
+        ),
+        (
+            ("PETR4",),
+            False,
+            True,
+            ("PETR4",),
+            set(),
+            {"PETR4": NoAnalysisReason.SOURCE_INGESTION_DEFERRED},
+        ),
+        ((), True, False, ("PETR3", "PETR4"), {"PETR3", "PETR4"}, {}),
+        (
+            (),
+            True,
+            True,
+            ("PETR3", "PETR4"),
+            set(),
+            {
+                "PETR3": NoAnalysisReason.SOURCE_INGESTION_DEFERRED,
+                "PETR4": NoAnalysisReason.SOURCE_INGESTION_DEFERRED,
+            },
+        ),
+    ],
+    ids=[
+        "explicit",
+        "explicit-unresolved",
+        "explicit-deferred",
+        "whole-exchange",
+        "whole-exchange-deferred",
+    ],
+)
+async def test_analysis_resolves_the_selected_identities_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tickers: tuple[str, ...],
+    whole_exchange: bool,
+    deferred: bool,
+    resolved: tuple[str, ...],
+    saved: set[str],
+    skipped: dict[str, NoAnalysisReason],
+) -> None:
+    source = FrozenSources()
+    for path in frozen_files(tmp_path):
+        await source.add(path)
+    store = RecordingAnalysisRepository()
+    compose_analysis(
+        cli,
+        source,
+        SourceInputCollection(frozen_raw()),
+        monkeypatch,
+        settings=Settings(cvm_fca_year=2026),
+        store=store,
+        disclosure_status=SourceInputCollection(
+            [
+                {
+                    "state": "issuer_error",
+                    "code": "9512",
+                    "archive": "DFP 2015",
+                    "detail": "rejected filing",
+                }
+            ]
+            if deferred
+            else []
+        ),
+    )
+    calls = count_identity_resolutions(monkeypatch)
+
+    result = await cli._run_analyze(tickers, whole_exchange=whole_exchange)
+
+    assert result == int(bool(skipped))
+    assert calls == [resolved]
+    assert {analysis.ticker for analysis in store.saved} == saved
+    assert {
+        outcome.ticker: outcome.no_analysis_reason
+        for outcome in store.outcomes
+        if outcome.status is AnalysisStatus.SKIPPED
+    } == skipped
+    assert "artifact=sha256:" in capsys.readouterr().out
+
+
+async def test_price_refresh_resolves_identities_once_and_defers_blocked_tickers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = FrozenSources()
+    for path in frozen_files(tmp_path):
+        await source.add(path)
+    store = RecordingAnalysisRepository()
+    store.saved = [
+        SimpleNamespace(ticker=ticker, cd_cvm=code, view="ttm_live")
+        for ticker, code in (("PETR4", "9512"), ("PETR3", "9512"), ("XXXX3", "1"))
+    ]
+    compose_analysis(
+        cli,
+        source,
+        SourceInputCollection(frozen_raw()),
+        monkeypatch,
+        settings=Settings(cvm_fca_year=2026),
+        store=store,
+    )
+    refresh = AsyncMock()
+    monkeypatch.setattr(
+        cli, "RefreshPricesUseCase", lambda *_, **__: SimpleNamespace(execute=refresh)
+    )
+    calls = count_identity_resolutions(monkeypatch)
+
+    result = await cli._run_analyze(
+        (),
+        refresh_prices=True,
+        refresh_scope=RefreshScope(
+            issuers=frozenset({"1"}),
+            compare_prices=False,
+            ingestion_errors={"9512": "DFP 2015: rejected filing"},
+        ),
+    )
+
+    assert result == 0
+    assert calls == [("PETR3", "PETR4", "XXXX3")]
+    refresh.assert_awaited_once()
+    assert refresh.await_args is not None
+    assert refresh.await_args.args == (("PETR3", "PETR4", "XXXX3"),)
+    options = refresh.await_args.kwargs
+    assert options["issuers"] == {"PETR3": "9512", "PETR4": "9512", "XXXX3": "1"}
+    assert options["forced"] == {"XXXX3"}
+    assert {
+        ticker: (issue.reason, issue.no_analysis_reason)
+        for ticker, issue in options["deferred"].items()
+    } == {
+        "PETR3": ("ingestion_deferred", NoAnalysisReason.SOURCE_INGESTION_DEFERRED),
+        "PETR4": ("ingestion_deferred", NoAnalysisReason.SOURCE_INGESTION_DEFERRED),
+        "XXXX3": ("identity_unresolved", NoAnalysisReason.UNRESOLVED_SECURITY_IDENTITY),
+    }
+
+
 @pytest.mark.skipif(
     not os.environ.get("SMAUG_TEST_MONGO_URI")
     or not os.environ.get("SMAUG_TEST_POSTGRES_URI"),
@@ -571,7 +757,6 @@ async def test_composed_offline_analysis_persists_and_reads_real_databases(
         SqlAlchemyAnalysisRepository,
     )
     from smaug.analysis.infrastructure.sqlalchemy_models import Base
-    from tests.fakes import RecordingAnalysisRepository
 
     files = frozen_files(tmp_path)
     client = AsyncMongoClient(os.environ["SMAUG_TEST_MONGO_URI"])
