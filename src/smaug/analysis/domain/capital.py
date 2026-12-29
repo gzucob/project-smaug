@@ -66,10 +66,10 @@ def filed_scale(
     return scale
 
 
-# How far apart two filings of the same share base may sit. Buybacks cancelled
-# between the two dates move a count by a few percent (MBRF3: 1.2% to 3.3%), while
-# the smallest common bonus, 10%, moves it by 9% — past this bound the filings may
-# straddle a corporate action and neither can vouch for the other.
+# How far apart two filings of the same share base may sit. This is a chosen bound,
+# not a CVM rule: across the 2020-2026 filings without paid-in capital, accepted
+# gaps end at 3.3% (MBRF3 2024) and the next one is 50% (KEPL3 2022, a split).
+# A bonus of up to about 5% would pass unnoticed.
 _SAME_BASE_TOLERANCE = Decimal("0.05")
 
 
