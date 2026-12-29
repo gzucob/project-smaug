@@ -38,7 +38,7 @@ export function sectorColor(key: string): string {
 /**
  * Map a B3 classification (or the CVM single-level fallback) to one of the five
  * gemstone hues. The gem system stays the visual encoding; the real three-level
- * taxonomy is what the UI now *shows* (ADR 0024). Matches by folded substring so
+ * taxonomy is what the UI now *shows*. Matches by folded substring so
  * it works for both B3 labels ("Financeiro" + "Bancos") and CVM ones ("Bancos",
  * "Papel e Celulose").
  */

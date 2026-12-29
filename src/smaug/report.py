@@ -1,4 +1,4 @@
-"""Entry point shim: ``python -m smaug.report`` (plan §6).
+"""Entry point shim: ``python -m smaug.report``.
 
 Thin trigger for the completeness report; wiring lives in ``entrypoints.cli``.
 """

@@ -80,7 +80,7 @@ class NullReason(StrEnum):
     """Why an indicator is null — the enumerable cause vocabulary of #30.
 
     Root causes, keyed on the *accounting regime* (what the company
-    actually files) rather than the ``Sector`` enum (ADR 0006):
+    actually files) rather than the ``Sector`` enum:
 
     * ``INAPPLICABLE_REGIME`` — economically meaningless under the filer's
       regime (net debt for a bank: deposits are input, not borrowing).
@@ -142,7 +142,7 @@ class NullReason(StrEnum):
 
     A null with no recorded reason is *unclassified* — a reportable status of
     its own (#47). ``smaug doctor --all`` gates this across the exchange; formula
-    and reconciliation tests independently protect non-null values (ADR 0050).
+    and reconciliation tests independently protect non-null values.
     """
 
     INAPPLICABLE_REGIME = "inapplicable_regime"
@@ -682,7 +682,7 @@ class Indicators:
     """Fundamental + market indicators for one ticker at one point in time."""
 
     # Profitability. The ratios that mix a result with a whole-firm denominator
-    # are published on both statement slices (ADR 0026): the bare name pairs the
+    # are published on both statement slices: the bare name pairs the
     # controllers' result with the controllers' equity (the listed shares' own
     # return), and the ``_total`` variant pairs the consolidated total — minority
     # included — with the consolidated denominator. Per-share and cap-based
@@ -693,7 +693,7 @@ class Indicators:
     roa: Decimal | None = None
     roa_total: Decimal | None = None  # total net income / total assets
     # The name states the tax model rather than presenting the 34% proxy as an
-    # issuer-specific after-tax return (ADR 0057).
+    # issuer-specific after-tax return.
     roic_statutory: Decimal | None = None
     net_margin: Decimal | None = None
     net_margin_total: Decimal | None = None  # total net income / revenue
@@ -721,7 +721,7 @@ class Indicators:
     debt_to_equity: Decimal | None = None  # gross debt / equity
     # The two sit on deliberately different slices and are NOT complements: what
     # they leave between them is the minority interest, which is neither a
-    # creditor's claim nor the listed shareholders' (ADR 0029).
+    # creditor's claim nor the listed shareholders'.
     liabilities_to_assets: Decimal | None = None  # (assets − equity_total) / assets
     equity_to_assets: Decimal | None = None  # controllers' equity / assets
     current_ratio: Decimal | None = None
@@ -804,7 +804,7 @@ class Indicators:
     # Scale figures (absolute reais / a share count) — the market-side inputs the
     # calculator already builds its multiples from, persisted so the front-end can
     # show them at the top of a ticker page. ``market_cap`` is the sum over the
-    # listed classes (ADR 0014); ``enterprise_value`` is ``cap + net_debt +
+    # listed classes; ``enterprise_value`` is ``cap + net_debt +
     # non_controlling_interests`` so it matches consolidated EBIT/EBITDA;
     # ``shares`` is the filed closing count used by BVPS and market cap; it is not
     # CPC 41's weighted EPS denominator.

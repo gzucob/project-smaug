@@ -119,7 +119,7 @@ def _composition(
 
 
 async def test_counts_are_served_net_of_the_shares_held_in_treasury() -> None:
-    # BBSE3 2024: 58.8 M of its 2 bn shares are its own (ADR 0017). Pricing them
+    # BBSE3 2024: 58.8 M of its 2 bn shares are its own. Pricing them
     # over-values the company by 3%, in one direction, every year.
     reader = MongoSharesReader(
         FakeCollection(
@@ -134,7 +134,7 @@ async def test_counts_are_served_net_of_the_shares_held_in_treasury() -> None:
 
 
 async def test_the_latest_period_of_the_year_carries_the_treasury_balance() -> None:
-    # The mirror holds the DFP's year-end row *and* the ITR quarters (ADR 0016). For a
+    # The mirror holds the DFP's year-end row *and* the ITR quarters. For a
     # closed year the balance that stands is 31-Dec's, not September's.
     reader = MongoSharesReader(
         FakeCollection(
@@ -175,7 +175,7 @@ async def test_a_negative_treasury_composition_nets_by_its_magnitude() -> None:
 
 
 async def test_the_highest_filed_version_supersedes_the_rest() -> None:
-    # The mirror now holds every FRE amendment (ADR 0016), and the FRE is heavily
+    # The mirror now holds every FRE amendment, and the FRE is heavily
     # amended. The amendment wins on its *version*, not on when it was ingested —
     # ordering by fetched_at alone would make the answer depend on ingestion order.
     reader = MongoSharesReader(
@@ -293,7 +293,7 @@ async def test_counts_preserve_the_fre_preferred_subclasses() -> None:
 
 async def test_counts_are_served_for_a_unit_ticker() -> None:
     # The opposite of ``outstanding``: the multi-class cap prices the *underlying*
-    # classes, which is exactly what a unit's bundle quote cannot give (ADR 0014).
+    # classes, which is exactly what a unit's bundle quote cannot give.
     reader = MongoSharesReader(
         FakeCollection(
             [_doc("TAEE11", 2025, 1_033_496, common=590_712, preferred=442_784)]
@@ -452,9 +452,9 @@ async def test_outstanding_is_none_without_any_capital_document() -> None:
 
 
 async def test_a_pre_bonus_year_is_served_on_the_current_base() -> None:
-    # BBAS3's 2023 2:1 bonus (ADR 0027): the 2022 closed year serves 5.73 bn,
+    # BBAS3's 2023 2:1 bonus: the 2022 closed year serves 5.73 bn,
     # not the 2.87 bn filed — the price side divides the 2022 closes by the same
-    # bonus (ADR 0033), and the count has to sit on the base of the price it
+    # bonus, and the count has to sit on the base of the price it
     # multiplies.
     reader = MongoSharesReader(
         FakeCollection(
@@ -474,7 +474,7 @@ async def test_a_pre_bonus_year_is_served_on_the_current_base() -> None:
 async def test_the_restatement_is_published_dated_for_the_price_to_divide_by() -> None:
     # The counts are multiplied by it; an as-traded price has to be divided by the
     # same number or the cap moves. B3 publishes the price as traded, so this is
-    # what pairs the two (ADR 0032). BBAS3 2022 measured 2x against the adjusted
+    # what pairs the two. BBAS3 2022 measured 2x against the adjusted
     # vendor series in all ten years.
     reader = MongoSharesReader(
         FakeCollection(
@@ -524,7 +524,7 @@ def _b3_event(
 
 async def test_the_exchange_dates_the_step_the_filing_year_could_only_place() -> None:
     # BBAS3: the FRE reports the doubled count in its 2023 filing and declares
-    # nothing, but the split traded on 2024-04-16 (ADR 0034).
+    # nothing, but the split traded on 2024-04-16.
     reader = MongoSharesReader(
         FakeCollection(
             [

@@ -58,7 +58,7 @@ _DRE_FLOW_FIELDS = (
     "gross_profit",
     "operating_expenses",
     "income_tax_expense",
-    # Regime-specific CVM DRE lines (ADR 0015) — flows like any other income
+    # Regime-specific CVM DRE lines — flows like any other income
     # line, and left signed as filed: summing preserves the sign the CVM used.
     # Complete bank ratios are resolved separately from their own CVM roots
     # and exact stock/flow periods. These partial leaves remain statement facts.

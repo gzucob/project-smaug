@@ -7,7 +7,7 @@
  * one write through this app's own origin instead of the browser calling
  * FastAPI directly is what keeps the browser's cross-origin surface at zero —
  * only this Next.js server ever crosses to FastAPI, which is exactly the one
- * caller ADR 0049's `CORSMiddleware` allowance was scoped for.
+ * caller the API's `CORSMiddleware` allowance is scoped for.
  */
 import { NextResponse } from "next/server";
 import { API_BASE } from "@/lib/api";

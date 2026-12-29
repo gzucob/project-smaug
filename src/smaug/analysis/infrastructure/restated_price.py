@@ -1,7 +1,7 @@
 """Put an as-traded price on the same share base as the counts it multiplies.
 
 B3 publishes what actually printed on the tape, while the filed share counts are
-restated onto the current base (ADR 0027). Without the same-base transformation,
+restated onto the current base. Without the same-base transformation,
 every historical price before a split or grouping would multiply a count expressed
 on another basis.
 
@@ -16,10 +16,10 @@ dividend-adjusted total-return series.
 more accurate factor would be the wrong choice: adjusting the price by a number
 the count was not adjusted by breaks the invariance above, and a cap off by 10%
 is worse than a per-share series that is uniformly one base behind. Improving the
-chain means moving both sides together, which is an evolution of ADR 0027 and not
-of this decorator.
+chain means moving both sides together, which belongs to the count restatement and not
+to this decorator.
 
-**It is applied session by session, not to the year's average** (ADR 0033). An
+**It is applied session by session, not to the year's average**. An
 action lands on a day: the closes before it are quoted on the old base and the
 ones after it on the new, so a year *containing* an action has no single base to
 restate. Dividing its average by the whole factor treats every session as
@@ -99,7 +99,7 @@ class RestatedPriceProvider:
             return prices
         logger.info(
             "Restating %s %d price onto the current share base "
-            "(average /%s, close /%s; ADR 0057)",
+            "(average /%s, close /%s)",
             ticker,
             year,
             average_divisor,

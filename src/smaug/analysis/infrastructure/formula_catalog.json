@@ -100,21 +100,21 @@
   "roe": {
     "formula": "Lucro líquido (anualizado) ÷ Patrimônio líquido",
     "meaning": "Quanto de lucro a empresa extrai de cada real de capital próprio. É a medida mais direta da eficiência do capital dos sócios.",
-    "caveat": "Smaug divide pelo PL de fechamento do período, não pelo PL médio do período. Em anos de forte emissão ou recompra, as duas fórmulas respondem perguntas diferentes. Este ROE usa a fatia dos controladores nos dois lados da fração; a variante consolidada é o roe_total (ADR 0026).",
+    "caveat": "Smaug divide pelo PL de fechamento do período, não pelo PL médio do período. Em anos de forte emissão ou recompra, as duas fórmulas respondem perguntas diferentes. Este ROE usa a fatia dos controladores nos dois lados da fração; a variante consolidada é o roe_total.",
     "unit": "ratio",
     "period": "view_period"
   },
   "roe_total": {
     "formula": "Lucro líquido consolidado (anualizado) ÷ Patrimônio líquido consolidado",
     "meaning": "O mesmo ROE, medido sobre o grupo inteiro: lucro e patrimônio incluem a participação dos acionistas minoritários das controladas.",
-    "caveat": "Numerador e denominador vêm da mesma fatia (o total consolidado), nunca misturados com a fatia dos controladores — a regra de pareamento do ADR 0026.",
+    "caveat": "Numerador e denominador vêm da mesma fatia (o total consolidado), nunca misturados com a fatia dos controladores.",
     "unit": "ratio",
     "period": "view_period"
   },
   "roa": {
     "formula": "Lucro líquido (anualizado) ÷ Ativo total",
     "meaning": "Retorno gerado por cada real de ativo, independente de como esse ativo foi financiado (dívida ou capital próprio).",
-    "caveat": "Este ROA divide o lucro dos controladores pelo ativo total consolidado — fatias diferentes nos dois lados. A variante de fatia única é o roa_total (ADR 0026).",
+    "caveat": "Este ROA divide o lucro dos controladores pelo ativo total consolidado — fatias diferentes nos dois lados. A variante de fatia única é o roa_total.",
     "unit": "ratio",
     "period": "view_period"
   },
@@ -128,14 +128,14 @@
   "roic_statutory": {
     "formula": "EBIT consolidado anualizado × (1 − 34%) ÷ (PL consolidado + Dívida líquida)",
     "meaning": "Proxy padronizada do retorno sobre todo o capital investido no grupo, próprio e de terceiros. O nome estatutário explicita que o imposto é normalizado, não o efetivamente reconhecido pela companhia.",
-    "caveat": "O NOPAT usa a alíquota estatutária fixa de 34% (IRPJ 25% + CSLL 9%), não a alíquota efetiva da empresa. EBIT e patrimônio são consolidados e a dívida líquida desconta apenas caixa e equivalentes CPC 03 (ADR 0057).",
+    "caveat": "O NOPAT usa a alíquota estatutária fixa de 34% (IRPJ 25% + CSLL 9%), não a alíquota efetiva da empresa. EBIT e patrimônio são consolidados e a dívida líquida desconta apenas caixa e equivalentes CPC 03.",
     "unit": "ratio",
     "period": "view_period"
   },
   "net_margin": {
     "formula": "Lucro líquido ÷ Receita líquida (mesmo período, sem anualizar)",
     "meaning": "Quanto sobra de cada real vendido depois de tudo — custos, despesas, juros e impostos.",
-    "caveat": "Esta margem usa o lucro dos controladores sobre a receita consolidada — fatias diferentes. A versão que pareia a fatia consolidada nos dois lados é a net_margin_total (ADR 0026).",
+    "caveat": "Esta margem usa o lucro dos controladores sobre a receita consolidada — fatias diferentes. A versão que pareia a fatia consolidada nos dois lados é a net_margin_total.",
     "unit": "ratio",
     "period": "view_period"
   },
@@ -233,7 +233,7 @@
   "net_debt": {
     "formula": "Dívida total − Caixa e equivalentes de caixa (CVM 1.01.01)",
     "meaning": "A dívida que sobraria se a empresa usasse o caixa e os equivalentes que atendem à classificação do CPC 03. Aplicações financeiras correntes mais amplas ficam visíveis em campo separado e não reduzem esta conta.",
-    "caveat": "A linha agregada 1.01.02 não prova conversibilidade imediata, vencimento curto e risco insignificante de valor. A dívida exige os dois vencimentos e inclui passivos de arrendamento ou instrumentos explicitamente identificados fora das contas fixas (ADRs 0057/0059).",
+    "caveat": "A linha agregada 1.01.02 não prova conversibilidade imediata, vencimento curto e risco insignificante de valor. A dívida exige os dois vencimentos e inclui passivos de arrendamento ou instrumentos explicitamente identificados fora das contas fixas.",
     "unit": "BRL",
     "period": "view_period"
   },
@@ -400,14 +400,14 @@
   },
   "net_income": {
     "formula": "Lucro líquido atribuído aos controladores",
-    "meaning": "O resultado final do exercício, já descontada a parcela dos acionistas minoritários das controladas. É a fatia que pareia com o LPA; o total consolidado é o net_income_total (ADR 0026).",
+    "meaning": "O resultado final do exercício, já descontada a parcela dos acionistas minoritários das controladas. É a fatia que pareia com o LPA; o total consolidado é o net_income_total.",
     "caveat": null,
     "unit": "BRL",
     "period": "view_period"
   },
   "net_income_total": {
     "formula": "Lucro líquido consolidado do período (DRE 3.11, como arquivado)",
-    "meaning": "O resultado do grupo inteiro, incluindo a parcela dos acionistas minoritários das controladas. É o numerador das variantes _total (ADR 0026); em grupos integrais coincide com o net_income.",
+    "meaning": "O resultado do grupo inteiro, incluindo a parcela dos acionistas minoritários das controladas. É o numerador das variantes _total; em grupos integrais coincide com o net_income.",
     "caveat": null,
     "unit": "BRL",
     "period": "view_period"
@@ -463,7 +463,7 @@
   },
   "equity_total": {
     "formula": "Patrimônio líquido consolidado, minoritários incluídos",
-    "meaning": "O capital próprio do grupo inteiro. É o denominador das variantes _total (ADR 0026) e o que subtraímos do ativo para chegar ao passivo total; em grupos integrais coincide com o equity.",
+    "meaning": "O capital próprio do grupo inteiro. É o denominador das variantes _total e o que subtraímos do ativo para chegar ao passivo total; em grupos integrais coincide com o equity.",
     "caveat": null,
     "unit": "BRL",
     "period": "view_period"
@@ -506,7 +506,7 @@
   "enterprise_value": {
     "formula": "Valor de mercado + dívida líquida + participação de não controladores",
     "meaning": "Valor do grupo operacional no mesmo perímetro consolidado do EBIT e do EBITDA: ações da controladora, dívida líquida de equivalentes CPC 03 e capital dos não controladores.",
-    "caveat": "Nulo para um banco: depósito é funding, não dívida, então não há dívida líquida a somar (ADR 0022).",
+    "caveat": "Nulo para um banco: depósito é funding, não dívida, então não há dívida líquida a somar.",
     "unit": "BRL",
     "period": "view_period"
   },

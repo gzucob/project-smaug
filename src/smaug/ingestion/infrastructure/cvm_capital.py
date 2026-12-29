@@ -18,7 +18,7 @@ member is a **history of capital events**, one row per approval date, several of
 them paid-in (SANEPAR's 2021 FRE files the 2020 split alongside two 2016
 approvals). Every row is mirrored with the approval date that identifies it (#86);
 which one is the company's capital *today* is the reader's judgement, not the
-mirror's (ADR 0016).
+mirror's.
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ logger = get_logger(__name__)
 CVM_FRE_BASE_URL = "https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FRE/DADOS"
 
 # The module names these sources answer to, alongside the statement modules.
-# CAPITAL is the FRE's share count (the primary one, ADR 0004); CAPITAL_DFP is the
+# CAPITAL is the FRE's share count (the primary one); CAPITAL_DFP is the
 # statements ZIP's own composition, which is what carries treasury shares.
 CAPITAL_MODULE = "CAPITAL"
 TREASURY_MODULE = "CAPITAL_DFP"
@@ -129,7 +129,7 @@ class CvmCapitalSource:
     ) -> None:
         self._http = http_client
         self._ticker_to_cnpj = dict(ticker_to_cnpj)
-        # The FRE is keyed by CNPJ, but the mirror is read by ``CD_CVM`` (ADR 0030),
+        # The FRE is keyed by CNPJ, but the mirror is read by ``CD_CVM``,
         # and the two name the same registrant. The composition root resolves both,
         # so the second map only travels here to be stamped onto what is stored.
         self._ticker_to_code = dict(ticker_to_code or {})
@@ -174,7 +174,7 @@ class CvmCapitalSource:
         """Return every paid-in capital row ``ticker`` filed — one per amendment,
         and one per approval date within an amendment.
 
-        The mirror keeps all of them and picks none (ADR 0016); the reader takes
+        The mirror keeps all of them and picks none; the reader takes
         the highest ``version``, and within it the latest ``approval_date``. The FRE
         is heavily amended (BBDC4 is on v30) and each amendment restates the whole
         capital history, so which row supersedes which is exactly the kind of
@@ -341,7 +341,7 @@ class CvmCapitalSource:
     def _build_index(self, archive: Path) -> dict[str, list[dict[str, Any]]]:
         """Index every paid-in capital row per wanted CNPJ (sync; runs in a thread).
 
-        Every amendment is kept, not just the latest (ADR 0016) — the reader picks.
+        Every amendment is kept, not just the latest — the reader picks.
         """
         wanted = set(self._ticker_to_cnpj.values())
         index: dict[str, list[dict[str, Any]]] = {}
@@ -418,8 +418,8 @@ def _to_payload(
 class CvmCapitalEventSource:
     """Fetch the corporate actions CVM **declares**, from the same yearly FRE ZIP.
 
-    ADR 0027 infers splits from the ratio between consecutive years' share counts,
-    on the stated premise that "the FRE never labels a split". It does. The
+    Splits can also be inferred from the ratio between consecutive years' share
+    counts, but the FRE labels them itself. The
     archive carries 43 members and this project opened one of them; another is
     named after the event:
 
@@ -496,7 +496,7 @@ class CvmCapitalEventSource:
         """Every corporate action ``ticker``'s company declared in this FRE year.
 
         The same event is restated in every later FRE, so the mirror will hold it
-        once per year it was filed in — kept, not deduplicated (ADR 0016). The
+        once per year it was filed in — kept, not deduplicated. The
         reader identifies an event by company + approval date + type.
         """
         index = await self._ensure_loaded()
@@ -661,8 +661,8 @@ class CvmCapitalEventSource:
 def _to_event_payload(row: Mapping[str, str]) -> dict[str, Any]:
     """Mirror one declared corporate action as filed — no ratio computed here.
 
-    The ratio is ``after / before``, and deriving it is the reader's job (ADR
-    0016): a row with a zero on either side is unusable for that division but is
+    The ratio is ``after / before``, and deriving it is the reader's job:
+    a row with a zero on either side is unusable for that division but is
     still what the company filed, so it is stored rather than dropped.
     """
     return {
@@ -687,9 +687,9 @@ class CvmTreasurySource:
 
     The statements ZIP carries a ``composicao_capital`` member the FRE has no
     equivalent of: it reports **shares held in treasury**, which are issued but not
-    outstanding, and which the market cap (ADR 0014) arguably should not count.
+    outstanding, and which the market cap arguably should not count.
 
-    It does **not** replace the FRE as the share-count source (ADR 0004 stands).
+    It does **not** replace the FRE as the share-count source.
     Its counts are filed at an inconsistent scale — TAEE11, VALE3 and CXSE3 file
     thousands while PETR4, BBAS3 and WEGE3 file units, and the member has **no
     scale column** to tell them apart. So it is mirrored exactly as filed, scale

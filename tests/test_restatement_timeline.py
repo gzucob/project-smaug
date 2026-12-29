@@ -2,8 +2,8 @@
 
 ``restatement_factors`` answers per filing year, because a count series has one
 value a year. A price has one a session, and a corporate action lands on a day —
-so the same chain is republished here with the date each move happened on
-(ADR 0033). Every fixture is a real filing.
+so the same chain is republished here with the date each move happened on.
+Every fixture is a real filing.
 """
 
 from datetime import date
@@ -147,7 +147,7 @@ def _exchange(
 
 
 def test_the_exchange_dates_a_step_the_counts_could_only_place_in_a_year() -> None:
-    """BBAS3, the case that made this necessary (ADR 0034).
+    """BBAS3, the case that made this necessary.
 
     The FRE reports the doubled count in its **2023** filing and declares
     nothing, so the chain parked the split on 2023-01-01. It happened on
@@ -283,8 +283,8 @@ def test_the_tape_dates_an_inferred_move_the_filing_reported_a_year_late() -> No
     """BBAS3's split traded on 16 April 2024 and the 2023 FRE is what reports it.
 
     So the chain parks the step on 2023-01-01, leaving every 2023 session
-    unrestated and every 2024 one restated whole — the 100% error ADR 0033 could
-    not close without a date.
+    unrestated and every 2024 one restated whole — a 100% error that
+    cannot be closed without a date.
     """
     filed = {2022: Decimal(2_865_417_020), 2023: Decimal(5_730_834_040)}
 

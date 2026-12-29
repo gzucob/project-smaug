@@ -8,7 +8,7 @@ from datetime import datetime
 
 @dataclass(frozen=True)
 class PortfolioTicker:
-    """One ticker the user chose to watch — stored, not compiled (#151, ADR 0049).
+    """One ticker the user chose to watch — stored, not compiled (#151).
 
     ``ticker`` is the only identity: this table holds membership, not history —
     a ticker is either in the portfolio or it is not, unlike ``ticker_analysis``,

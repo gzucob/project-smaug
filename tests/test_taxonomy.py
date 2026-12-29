@@ -1,4 +1,4 @@
-"""B3 taxonomy snapshot and the CVM single-level fallback (ADR 0024)."""
+"""B3 taxonomy snapshot and the CVM single-level fallback."""
 
 from smaug.portfolio.domain.taxonomy import (
     Classification,

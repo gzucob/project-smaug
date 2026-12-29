@@ -2,7 +2,7 @@
 
 Every document already knows which company it belongs to — it was collected under
 a ticker, and that ticker resolves to exactly one ``CD_CVM``. So moving the read
-key (ADR 0030) is a relabelling, not a re-download: the ~10k documents in the
+key is a relabelling, not a re-download: the ~10k documents in the
 mirror keep their bytes and gain the field the readers now filter on.
 
 Deliberate, like ``prune``: a maintenance command, never a side effect of

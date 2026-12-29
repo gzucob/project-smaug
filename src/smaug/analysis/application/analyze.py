@@ -15,7 +15,7 @@ Each ticker yields **two perspectives** (see ``analysis-two-views`` design):
 Both the share counts and the market cap come from CVM's filed capital
 composition, per fiscal year, so a closed year is priced on the shares that
 existed *that* year. The cap is summed over the company's listed share classes,
-each on its own quote (ADR 0014) — so the two views differ only in *which* price
+each on its own quote — so the two views differ only in *which* price
 each class is summed at: the latest current-year close, or the fiscal-year close.
 """
 
@@ -141,11 +141,11 @@ def _price_null_reason(error: SourceError) -> NullReason:
 
 # How a ticker's B3 ``Classification`` is resolved for the stored analysis.
 # Defaults to the committed snapshot; the CLI passes a registry-backed resolver
-# so an on-demand ticker outside it degrades to the CVM single level (ADR 0024).
+# so an on-demand ticker outside it degrades to the CVM single level.
 ClassificationResolver = Callable[[str], Classification]
 IpoDateResolver = Callable[[str], date | None]
 
-# How a ticker's listed share classes are resolved for the cap (ADR 0014). The
+# How a ticker's listed share classes are resolved for the cap. The
 # CLI passes a registry-backed resolver, unconditionally, for every ticker
 # (#110, #212).
 ClassesResolver = Callable[[str], tuple[ShareClass, ...]]
@@ -202,7 +202,7 @@ def _no_class_mappings(_ticker: str) -> tuple[ShareClassMapping, ...]:
     return ()
 
 
-# Both views are point-in-time valuations (ADR 0057): B3's latest available close
+# Both views are point-in-time valuations: B3's latest available close
 # for the live view and its last close of the fiscal year for a closed exercise.
 # The dividend-adjusted average stays alongside as a total-return reference, but
 # never reaches valuation arithmetic.
@@ -476,7 +476,7 @@ class AnalyzePortfolioUseCase:
                 "no CVM fundamentals are mirrored",
             )
         # Ahead of everything else: a fiscal year filed before the ticker's own
-        # first B3 session is not a row this analysis produces at all (ADR 0048),
+        # first B3 session is not a row this analysis produces at all,
         # and filtering here — rather than per closed-year row — keeps a
         # suppressed year out of the TTM's growth/CAGR comparisons too.
         eligibility = await self._traded_annuals(ticker, filed)
@@ -485,7 +485,7 @@ class AnalyzePortfolioUseCase:
         classification = self._classification_resolver(ticker)
         computed_at = self._clock()
         # The live quote prices the TTM view only; each closed year prices on its
-        # own year history (ADR 0012), so it is not needed there at all.
+        # own year history, so it is not needed there at all.
         quote = await self._current_quote(ticker)
 
         analyses: list[TickerAnalysis] = []
@@ -537,8 +537,8 @@ class AnalyzePortfolioUseCase:
         """The closed exercises ``ticker`` was actually trading in, oldest first.
 
         A fiscal year CVM filed before the security's own first B3 session is not
-        a row this analysis produces — not with a null price, not with nothing
-        (ADR 0048): the B3 tape cannot price a security before its first session.
+        a row this analysis produces — not with a null price, not with nothing:
+        the B3 tape cannot price a security before its first session.
 
         Walked oldest → newest so a year already known to have priced settles the
         question for every year after it (``seen_priced``): once true, a later
@@ -887,7 +887,7 @@ class AnalyzePortfolioUseCase:
     ) -> MarketData:
         """The live market inputs: the ticker's quote + the company's current cap.
 
-        The cap sums each listed class at its own current quote (ADR 0014), so a
+        The cap sums each listed class at its own current quote, so a
         dual-class company (PETR4/PETR3) is no longer priced as if every share
         traded at the analyzed ticker's price, and a unit (SAPR11) gets a cap at
         all. The analyzed ticker's own quote is already in hand; only its sibling
@@ -1000,7 +1000,7 @@ class AnalyzePortfolioUseCase:
     ) -> bool:
         """Whether the cap is null because a *sibling* class had not started
         trading yet — never the analysed ticker itself, which ``_traded_annuals``
-        has already kept out of this year's row if it applied (ADR 0048).
+        has already kept out of this year's row if it applied.
         """
         for share_class in classes:
             if prices.get(share_class.symbol) is None and await self._not_yet_traded(
@@ -1013,7 +1013,7 @@ class AnalyzePortfolioUseCase:
         """Whether ``symbol`` prints its first B3 session only after ``year``.
 
         Reads B3's own tape forward from ``year``, never the FCA's
-        ``Data_Inicio_Listagem`` (ADR 0048): that column is provably wrong at
+        ``Data_Inicio_Listagem``: that column is provably wrong at
         exchange scale in both directions — it reads 2006 for TAEE4 (#164), same
         as TAEE11, and it reads 2025 for Natura (NATU3), which B3 shows trading
         since at least 2012. ``symbol`` is either the analysed ticker itself
@@ -1055,7 +1055,7 @@ class AnalyzePortfolioUseCase:
         """Price a closed exercise at the fiscal cut-off.
 
         The cap sums each listed class at B3's last available close in the fiscal
-        year times that class's CVM year-end outstanding count (ADR 0014/0017/0057).
+        year times that class's CVM year-end outstanding count.
         This is a point-in-time stock paired with another point-in-time stock: an
         issuance or buyback no longer gets the closing count multiplied across the
         whole year's mean price. A missing class price or class count nulls the
@@ -1105,7 +1105,7 @@ class AnalyzePortfolioUseCase:
             # every share moves bundled in the unit until enough free float trades
             # loose (#164) — TAEE4 files 2006, its first B3 session is 2017-05-10.
             # The FCA cannot tell this apart from a class that is simply illiquid,
-            # so the tape does (ADR 0048).
+            # so the tape does.
             cap_null_reason = NullReason.NOT_YET_LISTED
         class_values = _class_market_values(
             classes,

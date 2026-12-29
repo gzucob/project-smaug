@@ -1,8 +1,8 @@
-"""SQLAlchemy ORM for the user's portfolio (#151, ADR 0049).
+"""SQLAlchemy ORM for the user's portfolio (#151).
 
 A separate ``DeclarativeBase`` from ``analysis``'s — the two contexts share one
 Postgres database but never one schema/model file, matching how Mongo and
-Postgres models never leak across contexts either (``RULES_ENTITIES.md``).
+Postgres models never leak across contexts either.
 ``alembic/env.py`` targets both bases' metadata.
 """
 

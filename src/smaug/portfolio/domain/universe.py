@@ -4,11 +4,11 @@ Resolving one ticker on demand still needs to ask what the FCA says it *is*.
 A batch walks the FCA index end to end, where ``Codigo_Negociacao`` contains
 both malformed non-codes and valid-looking codes for warrants and terminated
 securities. The current fundamental universe therefore requires both a B3 code
-shape and an FCA identity that is a still-trading share or unit (ADR 0053).
+shape and an FCA identity that is a still-trading share or unit.
 
 **The unit of the universe is the company, not the ticker.** A registrant files
-one set of statements; its ON and PN classes are two prices over that one filing
-(ADR 0014). ELET3/ELET5/ELET6 are one company, and iterating tickers would mirror
+one set of statements; its ON and PN classes are two prices over that one filing.
+ELET3/ELET5/ELET6 are one company, and iterating tickers would mirror
 its DFP three times. So the batch iterates ``ListedCompany`` — 368 of them in
 2024, against 506 trading codes — and the classes come back into play only where
 they differ, which is price and therefore analysis.

@@ -3,7 +3,7 @@
 B3 files a year's quotes under the code that traded that year, so a security that
 changed code has its history split across codes and the analysis reads only the
 last piece (#193). Joining the pieces is not a corporate action — no ratio, no ex
-date, nothing to restate (ADRs 0033-0038). It only decides *which sessions exist*,
+date, nothing to restate. It only decides *which sessions exist*,
 and the restatement then applies to them unchanged, because it is dated session by
 session.
 
@@ -26,9 +26,9 @@ be joined —
 The first is refused outright: no ratio restates a share exchange, because the
 holder's claim itself was swapped. The second is refused only while it is
 unexplained — the seam is offered to the restatement chain as the date of an
-action, and where the chain takes it (the ratio being CVM's own declaration,
-ADR 0043) the older sessions are restated like any others and the join is
-arithmetic. A seam nothing explains still stops the chain, and the year it would
+action, and where the chain takes it (the ratio being CVM's own declaration)
+the older sessions are restated like any others and the join is arithmetic.
+A seam nothing explains still stops the chain, and the year it would
 have completed is reported as a structural null instead.
 """
 
@@ -43,7 +43,7 @@ from decimal import Decimal
 # because it separates an ordinary overnight move from a change of base rather
 # than measuring either: the successions that are real sit inside ±6%, and the
 # two that are not sit at ×0.34 and ×7.5. It is a tripwire, never a ratio — the
-# size of an action comes from the filed counts, never from the tape (ADR 0035).
+# size of an action comes from the filed counts, never from the tape.
 _SEAM_FLOOR = Decimal("0.8")
 _SEAM_CEILING = Decimal("1.25")
 
@@ -133,7 +133,7 @@ def candidates_of(
     about the cadastre and the calendar. Whether the *price* carries across each
     seam is a separate question, asked by ``chain`` below, because the tape
     reader needs to walk even the seams the price side will refuse: a seam is the
-    only witness to the date of an action nothing else dates (ADR 0043).
+    only witness to the date of an action nothing else dates.
 
     ``listed_since`` is the FCA's ``Data_Inicio_Listagem`` for the security, a
     floor and not a birth certificate. A candidate that stops before it belonged
@@ -170,8 +170,8 @@ def joined(
 
     ``explains`` answers whether the share base moved on that seam and the move
     is already dated, in which case the older sessions are restated onto today's
-    base like any others and joining them is arithmetic rather than a guess
-    (ADR 0043). It is what recovers Le Lis Blanc: its 8:1 grupamento took effect
+    base like any others and joining them is arithmetic rather than a guess.
+    It is what recovers Le Lis Blanc: its 8:1 grupamento took effect
     on the very session ``VSTE3`` replaced ``LLIS3``.
     """
     for index in range(len(candidates) - 1, 0, -1):

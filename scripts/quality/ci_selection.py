@@ -99,7 +99,6 @@ def select(paths: list[str], *, full: bool, promotion: bool) -> dict[str, str]:
             "alembic.ini",
             "pyproject.toml",
             "uv.lock",
-            "scripts/ingest_reps.sh",
             "scripts/profile_analysis.py",
             "scripts/quality/compose.yaml",
             "scripts/quality/node.Dockerfile",

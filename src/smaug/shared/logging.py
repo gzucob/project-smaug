@@ -1,4 +1,4 @@
-"""Logging setup. Not sophisticated — it just needs to exist (plan §5)."""
+"""Logging setup. Not sophisticated — it just needs to exist."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def configure_logging(level: int = logging.INFO) -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
     # httpx logs a line per request at INFO. That used to matter because the URL
-    # carried a token; no source needs one now (ADR 0041), but a whole-exchange
+    # carried a token; no source needs one now, but a whole-exchange
     # run still makes thousands of calls, and the collection log is the thing
     # meant to be read — so keep httpx quiet below WARNING.
     logging.getLogger("httpx").setLevel(logging.WARNING)

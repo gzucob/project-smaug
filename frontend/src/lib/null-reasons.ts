@@ -1,5 +1,5 @@
 /**
- * PT-BR wording for the calculator's null-reason vocabulary (ADR 0008).
+ * PT-BR wording for the calculator's null-reason vocabulary.
  *
  * Every `n/d` on screen used to look the same, which quietly turned three very
  * different statements into one: "this indicator is meaningless for this

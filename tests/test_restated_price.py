@@ -105,7 +105,7 @@ async def test_the_price_is_divided_by_the_factor_the_counts_were_multiplied_by(
 
 
 async def test_a_year_containing_the_action_is_split_at_its_date() -> None:
-    """The whole point of dating the timeline (ADR 0033).
+    """The whole point of dating the timeline.
 
     A 2:1 split on 1 April: January's sessions are quoted on the old base and
     October's on the new one, so the year has no single base to restate. Applying

@@ -48,11 +48,8 @@ markers in the indicator docs. Blue and red rather than green and red on purpose
 palette is the one pair that fails them.
 
 **A grid cell is a value, not a movement, and always takes the neutral ink** —
-including the growth and compounded-growth cells. They used to be sign-coloured
-(`IndicatorSpec.signed`, now gone), which read fine only because the signed cells
-on screen happened to be negative; the moment the CAGRs landed (#144) the grid
-grew four bright blue values among thirty cream ones and they read as alerts
-rather than as numbers. The sign is already in the glyph — `signedPct` writes the
+including the growth and compounded-growth cells: sign-coloured cells read as
+alerts rather than as numbers (#144). The sign is already in the glyph — `signedPct` writes the
 `+`/`−` — so colour on top of it encoded the same fact twice while competing with
 the group accent.
 
@@ -92,7 +89,7 @@ not in the fonts.
 ## Data boundary
 
 - **Fetch server-side, in Server Components**, through `src/lib/api.ts`. The
-  base URL is `NEXT_PUBLIC_API_BASE` (default `http://localhost:8000`). Because
+  base URL is `SMAUG_API_BASE`, then `NEXT_PUBLIC_API_BASE` (default `http://localhost:8000`). Because
   fetching is server-side there is **no CORS surface** — do not add
   client-side calls to the FastAPI base URL. Two deliberate browser requests
   go to same-origin Next.js routes: the favorite toggle (`FavoriteButton`,
@@ -175,7 +172,8 @@ not in the fonts.
   dragon SVGs.
 - **No attention-grabbing UI.** No pulsing "live" badges. The analysis-view
   label is a calm pill: `TTM · 12 meses` / `Exercício {year}` (`ViewBadge`).
-- **Any overlay renders through `createPortal` into `document.body`.**
+- **Any overlay renders through a portal into `document.body`.** Headless UI's
+  `Dialog` and `anchor` already provide it.
   `position: fixed` anchors to the nearest *transformed* ancestor rather than to
   the window, and this app has two on the ticker page — `.rise` (whose `forwards`
   fill keeps `translateY(0)` applied after the animation ends) and `.panel-hover`
@@ -223,7 +221,6 @@ number above it did not.
   min/max and any other statistic over the exercises.
 - `Sparkline` (hand-rolled SVG) survives in `HistoryStrip` only: a trend line
   next to a headline figure is a different job from a chart meant to be read.
-  `YearBars` is gone — #34 replaced it everywhere.
 
 ## Motion
 
@@ -250,7 +247,7 @@ animation.
   `.next/`; the build clobbers the dev server's chunks and yields
   `MODULE_NOT_FOUND` / HTTP 500. Stop the dev server first (or delete `.next`
   and restart) — the code is fine, the cache is not.
-- Copy `.env.local.example` → `.env.local` to point at the backend.
+- Copy `.env.example` → `.env.local` to point at the backend.
 
 ## Language
 

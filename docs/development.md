@@ -24,18 +24,13 @@ para iniciar, retomar e atualizar o Smaug.
 ## Trabalhar no código
 
 A branch padrão de desenvolvimento é `develop`. Crie branches de trabalho a
-partir dela e abra as PRs com destino a `develop`; cada fase do plano de
-implementação corresponde a um commit e uma PR, integrada com squash.
+partir dela e abra as PRs com destino a `develop`, integradas com squash.
 
 Para publicar, abra uma PR de `develop` para `main` e integre com **merge
 commit**, preservando as duas branches. Após o sucesso do CI do push na
 `main`, a release é publicada automaticamente. Antes do próximo ciclo,
 sincronize `develop` com a `main` publicada, preservando o histórico compartilhado.
 As duas branches executam CI; somente a `main` publica versões estáveis.
-
-O [plano de instalação com bases preparadas](prepared-database-installation-plan.md)
-registra as fases futuras. Sua documentação não significa que as fases de
-ingestão, análise, empacotamento ou atualização já estejam implementadas.
 
 Pré-requisitos: Git, Python 3.13, uv e Docker com Compose v2. O gate usa
 Node.js 26.15.1 em Docker. Leia o [AGENTS.md](../AGENTS.md) e as regras do

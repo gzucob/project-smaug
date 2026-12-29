@@ -1,4 +1,4 @@
-"""What the company is worth: the sum over its listed share classes (ADR 0014).
+"""What the company is worth: the sum over its listed share classes.
 
 A quote prices one class of shares, not the company. Multiplying a single quote
 by every share the company filed therefore misprices any company that lists more

@@ -390,7 +390,7 @@ class B3PriceHistory:
             # does not reject symbols, it simply has nothing where nothing traded.
             return YearPrices()
         # ``adjusted_avg`` is the *dividend*-adjusted basis, which this file does
-        # not carry and the valuation multiples do not want (ADR 0018). The
+        # not carry and the valuation multiples do not want. The
         # corporate-action basis is put on this average by ``RestatedPriceProvider``,
         # which is the only thing that knows the company's share-base history.
         return YearPrices(
@@ -405,7 +405,7 @@ class B3PriceHistory:
 
         Published alongside the average because the two answer different halves of
         one question: the average is what an indicator divides by, the sessions are
-        what a corporate action has to be applied to first (ADR 0033).
+        what a corporate action has to be applied to first.
         """
         quotes = (await self._archive.year(year)).get(ticker.strip().upper())
         return () if quotes is None else quotes.session_closes()
@@ -461,14 +461,14 @@ def _opened_base_change(before: frozenset[str], after: frozenset[str]) -> bool:
     marker alone counts one bonus twice.
 
     Everything else is deliberately out. ``ED`` and ``EJ`` are cash leaving the
-    company — the price drops and no share is created, which is the third basis
-    ADR 0018 keeps separate; 253 of them moved the price more than 15% and every
+    company — the price drops and no share is created, which is the third basis,
+    kept separate; 253 of them moved the price more than 15% and every
     one would be a false action here. ``ES`` is a subscription, which issues
-    shares against new money: a dilution, not a restatement (ADR 0027). ``EX``
+    shares against new money: a dilution, not a restatement. ``EX``
     is left out too, at a known cost — VIVT3's 2025 split-and-grupamento carries
     it — because 39 of its 40 occurrences are not composite actions at all, and
     a candidate that is not an action can only steal a date. That case is what
-    B3's event feed still answers (ADR 0034).
+    B3's event feed still answers.
 
     B3 publishes no table for these values; the reading is measured, not cited,
     which is why it lives behind one function with the evidence written down.
@@ -537,7 +537,7 @@ class B3BaseChanges:
     """The sessions B3's own tape says a code's share base moved on.
 
     The price series dates the corporate actions the counts can only place in a
-    year (ADR 0035): B3 numbers each paper's rights state and increments it on
+    year: B3 numbers each paper's rights state and increments it on
     the first session quoted on the new base, so the cut a restatement needs is
     already inside the file the price is read from.
 
@@ -703,7 +703,7 @@ def _seam(before: Decimal, opening: SessionClose) -> BaseChange | None:
     B3 restarts a new code's rights state from scratch — ``VSTE3``'s first
     session carries a clean ``ESPECI`` and a ``DISMES`` of 100 — so an action
     executed on the day a company renames its code leaves no mark on the tape
-    that ADR 0035 reads. The **seam itself** is the mark: the last close under
+    to read. The **seam itself** is the mark: the last close under
     the old code against the first under the new one, which is the same
     measurement every other base change here publishes.
 
@@ -720,8 +720,8 @@ class B3PriceProvider:
     """The single ``PriceProvider``: one archive, both the quote and the history.
 
     Replaces ``CompositePriceProvider`` + the two fallback chains, which existed
-    only because the live quote and the year history came from different vendors
-    (ADR 0011/0013). One source serving both needs neither a router nor a chain.
+    only because the live quote and the year history came from different vendors.
+    One source serving both needs neither a router nor a chain.
     """
 
     def __init__(

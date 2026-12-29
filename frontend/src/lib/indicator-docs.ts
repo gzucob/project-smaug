@@ -156,7 +156,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
       },
     ],
     caveat:
-      "Smaug divide pelo PL de fechamento do período, não pelo PL médio do período. Em anos de forte emissão ou recompra, as duas fórmulas respondem perguntas diferentes. Este ROE usa a fatia dos controladores nos dois lados da fração; a variante consolidada é o roe_total (ADR 0026).",
+      "Smaug divide pelo PL de fechamento do período, não pelo PL médio do período. Em anos de forte emissão ou recompra, as duas fórmulas respondem perguntas diferentes. Este ROE usa a fatia dos controladores nos dois lados da fração; a variante consolidada é o roe_total.",
   },
   roe_total: {
     formula: "Lucro líquido consolidado (anualizado) ÷ Patrimônio líquido consolidado",
@@ -174,7 +174,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
       },
     ],
     caveat:
-      "Numerador e denominador vêm da mesma fatia (o total consolidado), nunca misturados com a fatia dos controladores — a regra de pareamento do ADR 0026.",
+      "Numerador e denominador vêm da mesma fatia (o total consolidado), nunca misturados com a fatia dos controladores.",
   },
   roa: {
     formula: "Lucro líquido (anualizado) ÷ Ativo total",
@@ -196,7 +196,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
       },
     ],
     caveat:
-      "Este ROA divide o lucro dos controladores pelo ativo total consolidado — fatias diferentes nos dois lados. A variante de fatia única é o roa_total (ADR 0026).",
+      "Este ROA divide o lucro dos controladores pelo ativo total consolidado — fatias diferentes nos dois lados. A variante de fatia única é o roa_total.",
   },
   roa_total: {
     formula: "Lucro líquido consolidado (anualizado) ÷ Ativo total",
@@ -238,7 +238,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
       },
     ],
     caveat:
-      "O NOPAT usa a alíquota estatutária fixa de 34% (IRPJ 25% + CSLL 9%), não a alíquota efetiva da empresa. EBIT e patrimônio são consolidados e a dívida líquida desconta apenas caixa e equivalentes CPC 03 (ADR 0057).",
+      "O NOPAT usa a alíquota estatutária fixa de 34% (IRPJ 25% + CSLL 9%), não a alíquota efetiva da empresa. EBIT e patrimônio são consolidados e a dívida líquida desconta apenas caixa e equivalentes CPC 03.",
   },
   net_margin: {
     formula: "Lucro líquido ÷ Receita líquida (mesmo período, sem anualizar)",
@@ -264,7 +264,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
       },
     ],
     caveat:
-      "Esta margem usa o lucro dos controladores sobre a receita consolidada — fatias diferentes. A versão que pareia a fatia consolidada nos dois lados é a net_margin_total (ADR 0026).",
+      "Esta margem usa o lucro dos controladores sobre a receita consolidada — fatias diferentes. A versão que pareia a fatia consolidada nos dois lados é a net_margin_total.",
   },
   net_margin_total: {
     formula: "Lucro líquido consolidado ÷ Receita líquida (mesmo período, sem anualizar)",
@@ -488,7 +488,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
     weakIn: [
       {
         where: "Previdência e Seguros",
-        why: "o EBIT é degenerado sob o regime de seguros (ADR 0010) — o resultado financeiro é operação, não financiamento",
+        why: "o EBIT é degenerado sob o regime de seguros — o resultado financeiro é operação, não financiamento",
       },
     ],
   },
@@ -558,7 +558,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
       },
     ],
     caveat:
-      "A linha agregada 1.01.02 não prova conversibilidade imediata, vencimento curto e risco insignificante de valor. A dívida exige os dois vencimentos e inclui passivos de arrendamento ou instrumentos explicitamente identificados fora das contas fixas (ADRs 0057/0059).",
+      "A linha agregada 1.01.02 não prova conversibilidade imediata, vencimento curto e risco insignificante de valor. A dívida exige os dois vencimentos e inclui passivos de arrendamento ou instrumentos explicitamente identificados fora das contas fixas.",
   },
   net_debt_to_ebitda: {
     formula: "Dívida líquida ÷ EBITDA anualizado",
@@ -1066,7 +1066,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
   },
   net_income: {
     formula: "Lucro líquido atribuído aos controladores",
-    what: "O resultado final do exercício, já descontada a parcela dos acionistas minoritários das controladas. É a fatia que pareia com o LPA; o total consolidado é o net_income_total (ADR 0026).",
+    what: "O resultado final do exercício, já descontada a parcela dos acionistas minoritários das controladas. É a fatia que pareia com o LPA; o total consolidado é o net_income_total.",
     strongIn: [
       {
         where: "Intermediários Financeiros, Energia Elétrica",
@@ -1082,7 +1082,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
   },
   net_income_total: {
     formula: "Lucro líquido consolidado do período (DRE 3.11, como arquivado)",
-    what: "O resultado do grupo inteiro, incluindo a parcela dos acionistas minoritários das controladas. É o numerador das variantes _total (ADR 0026); em grupos integrais coincide com o net_income.",
+    what: "O resultado do grupo inteiro, incluindo a parcela dos acionistas minoritários das controladas. É o numerador das variantes _total; em grupos integrais coincide com o net_income.",
     strongIn: [
       {
         where: "Grupos com controladas relevantes não integrais",
@@ -1176,7 +1176,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
   },
   equity_total: {
     formula: "Patrimônio líquido consolidado, minoritários incluídos",
-    what: "O capital próprio do grupo inteiro. É o denominador das variantes _total (ADR 0026) e o que subtraímos do ativo para chegar ao passivo total; em grupos integrais coincide com o equity.",
+    what: "O capital próprio do grupo inteiro. É o denominador das variantes _total e o que subtraímos do ativo para chegar ao passivo total; em grupos integrais coincide com o equity.",
     strongIn: [
       {
         where: "Grupos com controladas relevantes não integrais",
@@ -1272,8 +1272,8 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
     ],
     weakIn: [
       {
-        where: "Empresas com uma única cotação líquida",
-        why: "no plano grátis do brapi só algumas ações retornam preço, então o valor pode ficar nulo",
+        where: "Empresas com uma classe de ação sem cotação",
+        why: "o valor soma todas as classes listadas, então fica nulo quando falta o preço de uma delas",
       },
     ],
   },
@@ -1293,7 +1293,7 @@ export const INDICATOR_DOCS: Record<IndicatorKey, IndicatorDoc> = {
       },
     ],
     caveat:
-      "Nulo para um banco: depósito é funding, não dívida, então não há dívida líquida a somar (ADR 0022).",
+      "Nulo para um banco: depósito é funding, não dívida, então não há dívida líquida a somar.",
   },
   non_controlling_interests: {
     formula: "PL consolidado − PL atribuído aos controladores",

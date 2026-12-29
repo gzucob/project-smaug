@@ -15,7 +15,7 @@ the internal EPS compatibility alias are not public indicators.
 Applicability is deliberately *not* checked any more. The front-end used to
 restate the calculator's regime guards in a ``naSectors`` field, and this test
 kept the copy honest; #54 deleted the copy instead. The API now names the cause
-of every null per analysis (``null_reasons``, ADR 0008), so there is one source
+of every null per analysis (``null_reasons``), so there is one source
 and nothing left to drift.
 """
 

@@ -1,4 +1,4 @@
-"""Relinking the mirror onto the registrant key (ADR 0030).
+"""Relinking the mirror onto the registrant key.
 
 The documents were collected under a ticker and already know their company; the
 relink only writes down what the ticker already implies. So the properties that

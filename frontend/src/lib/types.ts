@@ -32,7 +32,7 @@ export interface DataRevision {
 /**
  * B3 economic taxonomy (setor → subsetor → segmento), mirroring the API's
  * `ClassificationResponse`. `subsetor`/`segmento` are null under the CVM
- * single-level fallback for a ticker outside the snapshot (ADR 0024).
+ * single-level fallback for a ticker outside the snapshot.
  */
 export interface Classification {
   setor: string;
@@ -209,7 +209,7 @@ export interface DebtEvidence {
 }
 
 export interface Indicators {
-  // The whole-firm ratios come on both statement slices (ADR 0026): the bare
+  // The whole-firm ratios come on both statement slices: the bare
   // name pairs the controllers' result with the controllers' equity, and the
   // `_total` variant pairs the consolidated total (minoritários included) with
   // its consolidated denominator.
@@ -274,8 +274,8 @@ export interface Indicators {
   fcf: Decimalish;
   price_to_fcf: Decimalish;
   fcf_yield: Decimalish;
-  // Bank-only (ADR 0058): null under every other accounting regime.
-  // Insurance-only underwriting ratios (ADR 0061).
+  // Bank-only: null under every other accounting regime.
+  // Insurance-only underwriting ratios.
   revenue: Decimalish;
   costs: Decimalish;
   net_income: Decimalish;
@@ -296,7 +296,7 @@ export interface Indicators {
   enterprise_value: Decimalish;
   non_controlling_interests: Decimalish;
   shares: Decimalish;
-  // Why each null is null (ADR 0008). A key absent from the map is a null with
+  // Why each null is null. A key absent from the map is a null with
   // no recorded cause — "unclassified", a reportable status of its own (#47).
   null_reasons: Partial<Record<string, NullReason>>;
   /** Raw-account lineage retained by the API for audit and explanation. */

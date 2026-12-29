@@ -1,8 +1,8 @@
 """Domain entity for a single raw ingestion record.
 
 Pure domain: a frozen snapshot of one source call. No Beanie, no motor,
-no httpx here (plan §3.1). The schema mirrors the ``raw_ingestions``
-collection defined in plan §4.1.
+no httpx here. The schema mirrors the ``raw_ingestions``
+collection.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ class RawIngestion:
     # results name the immutable Bronze bytes parsed into this Silver mirror.
     artifact_id: str | None = None
     id: str | None = None
-    # The registrant that filed it (ADR 0030). ``ticker`` records which code the
+    # The registrant that filed it. ``ticker`` records which code the
     # collection was requested under and stays informational; this is what the
     # readers key on, so a company's classes share one mirror instead of a copy
     # each. ``None`` for a source that names no registrant.

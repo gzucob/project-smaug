@@ -1,4 +1,4 @@
-"""Composition root: one raw source, one price source, no vendor seam (ADR 0041)."""
+"""Composition root: one raw source, one price source, no vendor seam."""
 
 import httpx
 import pytest
@@ -191,7 +191,7 @@ async def test_accounting_archive_year_does_not_follow_fca_snapshot_year() -> No
 async def test_the_exchange_prices_the_analysis_and_nothing_else_does() -> None:
     # There is no second source to fall back to: a company B3 does not list
     # reads as a missing price rather than as somebody else's number on
-    # another basis (ADR 0041).
+    # another basis.
     assert isinstance(_build_archive(object()), MongoCotahistArchive)
 
 

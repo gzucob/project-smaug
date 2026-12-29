@@ -188,7 +188,7 @@ async def test_conflicting_amendments_are_quarantined_with_both_rows() -> None:
 
 
 async def test_the_row_is_keyed_on_the_registrant_the_mirror_reads_by() -> None:
-    # ADR 0030: a filing is the company's, not the ticker's. A row stored without
+    # A filing is the company's, not the ticker's. A row stored without
     # the CD_CVM is invisible to every reader that resolves one.
     source, http, _ = _source({"codeCVM": "1023", "stockDividends": BBAS_ROWS})
 

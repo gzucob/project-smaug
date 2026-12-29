@@ -3,7 +3,7 @@
 A share the company bought back is issued but **not outstanding** — it draws no
 dividend and carries no claim on earnings. The market cap should not price it, and
 closing-count measures such as VPA should not divide by it, so both read the counts
-through here (ADR 0017). CPC 41 LPA uses a weighted denominator from the issuer's
+through here. CPC 41 LPA uses a weighted denominator from the issuer's
 own disclosure instead. The stake is small (0.4%–3% for most of the portfolio) but real,
 systematically in one direction, and for VALE3 it reaches 6%.
 
@@ -225,7 +225,7 @@ def _net_preferred_subclasses(
 # 2023 bonus is ×2 to the digit, SANEPAR's 2020 is ×3, HAPVIDA's 2025 grupamento
 # is ÷15 within the fraction the company rounded away. A real issuance is dirty:
 # HAPVIDA's 2022 merger multiplied the count by 1.8354. The denominator bound and
-# the relative tolerance draw that line; the ADR (0027) records the residual risk
+# the relative tolerance draw that line; the residual risk is
 # of an issuance landing on a clean ratio to the share, which nothing filed can
 # distinguish from a bonus.
 _MAX_RATIO_DENOMINATOR = 20
@@ -263,7 +263,7 @@ def _composition_split(
 ) -> Decimal | None:
     """A clean *share-increasing* action in the composition that explains ``later``.
 
-    ADR 0028: a split approved between a fiscal year-end and the FRE's approval
+    A split approved between a fiscal year-end and the FRE's approval
     date lands in the wrong FRE year and combines with a same-year cancellation, so
     the FRE-year ratio comes out dirty (VIVT3 2024: 1.9734). The composition member
     is dated by the real quarter, so the split shows there as a clean ratio — but
@@ -275,7 +275,7 @@ def _composition_split(
     Returns the clean ratio of the one consecutive pair that both is a
     share-increasing corporate action (``> 1``, exact to the share) and lands on
     ``later`` — the FRE's post-jump count, the reliable anchor. A cancellation
-    (ratio ``< 1``) never restates (ADR 0027). ``None`` unless exactly one pair
+    (ratio ``< 1``) never restates. ``None`` unless exactly one pair
     qualifies, so an ambiguous series changes nothing.
     """
     matches = [
@@ -331,8 +331,8 @@ class CorporateAction:
 
         The approval is the only date CVM files for the event. It precedes the
         session the market actually reprices on — the ex date — by days, so a
-        price series split on it is right to the week rather than to the session
-        (ADR 0033). That is two orders of magnitude closer than splitting on the
+        price series split on it is right to the week rather than to the session.
+        That is two orders of magnitude closer than splitting on the
         filing year, which is what it replaces.
         """
         try:
@@ -351,11 +351,11 @@ def _declared_step(
 
     They are returned rather than only their compounded ratio, because each one
     carries the date it was approved on and the price side adjusts session by
-    session (ADR 0033). ``None`` where the chain explains nothing.
+    session. ``None`` where the chain explains nothing.
 
     An action is matched to a share base by its own ``total_before``, not by its
     approval date. Dates cannot do this job: a split approved between a year-end
-    and the FRE's own approval lands in the following year's filing (ADR 0028),
+    and the FRE's own approval lands in the following year's filing,
     so Ampla's December-2015 grupamento is absent from the 2015 *and* 2016 FREs.
     The count it started from is unambiguous where the date is not.
 
@@ -537,7 +537,7 @@ def _declared_and_witnessed(
     declares 848.6 M -> 106.1 M. Neither end matches anything, so the filed move
     reads as a dirty x1.6475 and the ratio CVM stated outright is dropped with it.
 
-    Two witnesses, as everywhere else here (ADR 0037), and for a sharper reason
+    Two witnesses, as everywhere else here, and for a sharper reason
     than usual: an approval date alone would re-apply an action the counts
     *already* carried in some other gap — the FRE reports late, so an event moves
     the counts in one filing year and is approved in another's window. Measured
@@ -547,7 +547,7 @@ def _declared_and_witnessed(
     So the tape has to have seen it: exactly one base change inside the gap, of
     that size (``_SESSION_MATCH_BAND``), and exactly one declaration matching it.
     What is then used is the **declared** ratio — 1/8, not the 0.1338 the market
-    printed — because the tape reads a size only to ±25% (ADR 0035). The
+    printed — because the tape reads a size only to ±25%. The
     residual, here a x13.2 issuance, keeps its factor of 1 like any other.
 
     The witness is a **seam** and only a seam. Every other base change the tape
@@ -615,8 +615,8 @@ def _gap_window(previous_year: int, year: int) -> tuple[date, date]:
     year is already in that filing's own count — a window reaching back into it
     offered LREN3's September 2015 split to a gap whose counts had absorbed it.
     It closes the year after the later filing, because the FRE reports the
-    capital as it stands when the form is filed and can lag the event by a year
-    (ADR 0035).
+    capital as it stands when the form is filed and can lag the event by a year.
+
 
     Both ends matter, and the span is not always one year: RCSL3 files nothing
     for 2023 or 2024, so its 2022->2025 gap runs four years and holds four base
@@ -635,14 +635,14 @@ def _reconciled_ratio(
 ) -> Decimal | None:
     """B3's own factors for the gap, accepted because the counts confirm them.
 
-    ADR 0034 refuses an exchange factor as a *ratio*, and for a good reason: a
+    An exchange factor is refused as a *ratio*, and for a good reason: a
     factor applied where the counts saw nothing move is how one split compounded
     into nine (#174). That refusal is about evidence, not about the source — and
     here the counts are the evidence. Where the product of every action B3 lists
     inside the gap equals the move the counts actually made, the two independent
     records are saying the same thing, and the objection is answered.
 
-    It is the strongest reading available, so it outranks the tape's (ADR 0037):
+    It is the strongest reading available, so it outranks the tape's:
     the factors are exact rather than rounded to a plausible fraction, and they
     carry their own dates. It is also the only one that reads a gap holding
     *several* actions — Sabesp's counts move x5.15652 across one filing, which is
@@ -676,20 +676,19 @@ def _witnessed_ratio(
     """A ratio the counts leave dirty and B3's tape says happened anyway.
 
     A filing gap that holds an action *and* an issuance reads as a dirty ratio,
-    and a dirty ratio is restated by nothing on purpose (ADR 0027) — that is what
+    and a dirty ratio is restated by nothing on purpose — that is what
     keeps a dilution from being rewritten as a corporate action. The cost is that
     a real action hidden behind an issuance is lost with it, and #176 only reached
     the ones CVM declared.
 
-    Two independent witnesses are required, and neither is enough alone
-    (ADR 0037, re-measured against a live witness in ADR 0045):
+    Two independent witnesses are required, and neither is enough alone:
 
     * the **counts**, whose ratio must sit within ``_WITNESS_BAND`` of a ratio an
       action could plausibly have. Alone this fires on coincidence — measured
       over the exchange, 69 gaps have a plausible ratio nearby and a tape event
       of an entirely different size.
     * the **tape**, which must mark exactly one base change inside the gap, of
-      that size (``_SESSION_MATCH_BAND``, as ADR 0035 already uses) and in that
+      that size (``_SESSION_MATCH_BAND``) and in that
       direction. Alone it gives no ratio at all — only the market's reading of
       one, which is 10% out at its worst.
 
@@ -701,19 +700,19 @@ def _witnessed_ratio(
     factor explains the tape's observed ratio *better than the grid's guess
     does*, the feed's factor is used instead of the candidate (#202). The feed
     is exact and dated where the grid is inference rounded to the nearest
-    plausible fraction — ``_reconciled_ratio`` (ADR 0038) already prefers it
+    plausible fraction — ``_reconciled_ratio`` already prefers it
     outright when it reconciles with the filed move, and this is the same
     preference applied where it does not, because the filed move is exactly
     what a rounding issuance is expected to have dirtied.
 
-    This is not the coincidence ADR 0037 already described (a plausible ratio
+    This is not the coincidence described above (a plausible ratio
     near a tape event of a different size) — it is a gap still waiting on its
     *next* FRE reaching, through ``_gap_window``'s filing-lag margin, into a
     real, later, independently-confirmed action that belongs to that future
     gap. SOJA3 is the clean case: the feed and the tape agree with *each other*
     (1.049, 1.044 — 0.4% apart) on an event the grid's pick (1.154) is 10% from
     either. TRIS3 is the reason this prefers rather than vetoes: its candidate
-    (1.923) is a real match ADR 0037 measured at 3% residual error, and the
+    (1.923) is a real match measured at 3% residual error, and the
     feed's own factor (2.0) is closer still to what the tape saw (6.1% vs
     9.7%) — a plain veto would have thrown away a working restatement instead
     of sharpening it. The preference only fires when the feed genuinely
@@ -726,14 +725,13 @@ def _witnessed_ratio(
         return None
     if 1 / _SESSION_MATCH_BAND < later / earlier < _SESSION_MATCH_BAND:
         # Too small for either witness to tell from an issuance. The tape reads
-        # the size only to ±25% (ADR 0035), so it cannot corroborate an action
+        # the size only to ±25%, so it cannot corroborate an action
         # smaller than its own error; and a 5% bonus is arithmetically the same
-        # move as a 5% follow-on. Re-measured against a live witness (ADR 0045,
-        # after ADR 0037's own CYRE3 evidence turned out to be a stale one): of
+        # move as a 5% follow-on. Measured against a live witness: of
         # the 13 gaps this line alone blocks, some are real actions lost with the
         # floor, some would be corrected by the feed preference below were the
-        # floor not standing in front of it (ADR 0047), and the rest stay the
-        # coincidence ADR 0037 already described — with no cheap way to fully
+        # floor not standing in front of it, and the rest stay the
+        # coincidence described above — with no cheap way to fully
         # sort them, the floor stays the safer default regardless.
         return None
     window = _gap_window(previous_year, year)
@@ -787,11 +785,11 @@ def restatement_factors(
     file does not reach (it stops after the 2023 FRE).
 
 
-    The closed-year closing-share history is split-adjusted (ADR 0027): a year
+    The closed-year closing-share history is split-adjusted: a year
     that predates a split/bonus/grupamento has its counts multiplied forward so
     the VPA and capitalization series stay on the same base as B3 prices.
     CPC 41 LPA carries its own retrospective adjustment in the filed disclosure
-    and does not consume these counts (ADR 0054).
+    and does not consume these counts.
 
     Consecutive filed years whose ratio is *not* clean (a real issuance, a
     buyback cancellation) contribute factor 1: those shares moved between owners,
@@ -800,7 +798,7 @@ def restatement_factors(
 
     ``composition_units`` — the units-scale composition totals in date order —
     recovers the split the FRE hides when it combines a split with a same-year
-    cancellation (ADR 0028): a dirty but *share-increasing* FRE ratio is retried
+    cancellation: a dirty but *share-increasing* FRE ratio is retried
     against the composition, where the split reads clean. It is only ever consulted
     for such ratios, so a clean FRE ratio (BBAS3, LREN3's bonus, SANEPAR) and a
     share-*decreasing* one (a cancellation) behave exactly as before.
@@ -878,8 +876,8 @@ class BaseChange:
 
     ``seam`` marks the one kind the tape does not mark itself: the session a
     security changed trading code, where B3 restarts the rights state from
-    scratch and an action executed that day leaves no ``ESPECI`` behind (ADR
-    0043). It is kept apart because it is the only witness a stranded
+    scratch and an action executed that day leaves no ``ESPECI`` behind.
+    It is kept apart because it is the only witness a stranded
     declaration may lean on — every other base change is already reachable
     through the counts, and leaning on those double-counts what they carry.
     """
@@ -1037,16 +1035,16 @@ def restatement_timeline(
     The counts are a yearly series, so a yearly factor is all they can use. A
     price is a *daily* one, and a corporate action lands on a day: the sessions
     either side of it are quoted on different share bases, and averaging them
-    before restating them mixes the two (ADR 0033). This is what lets the price
+    before restating them mixes the two. This is what lets the price
     side split a year where the count side cannot.
 
     Four sources of a date, in order of how well they know it:
 
     * ``exchange`` — B3's published event feed, which states the session the new
-      base started trading on *and* an exact factor to match it on (ADR 0034).
+      base started trading on *and* an exact factor to match it on.
     * ``changes`` — the same session, read off the price series itself: B3
       numbers each paper's rights state and increments it on the first session
-      quoted on the new base (ADR 0035). It knows the day exactly and the size
+      quoted on the new base. It knows the day exactly and the size
       only as the market read it, so it is matched by window and magnitude —
       which is why it comes second, not first. It is also the *complete* one:
       the feed lists one Bradesco bonus where the tape carries eight.

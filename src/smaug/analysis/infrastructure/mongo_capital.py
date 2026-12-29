@@ -2,11 +2,11 @@
 
 Two filings, read together, because neither says it all:
 
-* ``CAPITAL`` — the FRE, which files the shares **issued**, split by class (ADR
-  0004). The primary count.
+* ``CAPITAL`` — the FRE, which files the shares **issued**, split by class.
+  The primary count.
 * ``CAPITAL_DFP`` — the statements' own ``composicao_capital``, the only filing
-  that names the shares held **in treasury** (ADR 0016). Those are issued but not
-  outstanding, and the counts served here are net of them (ADR 0017).
+  that names the shares held **in treasury**. Those are issued but not
+  outstanding, and the counts served here are net of them.
 
 The analysis needs a count for each view: the fiscal year of a closed-year
 analysis, and the current year for the live TTM. A year that was never ingested
@@ -16,7 +16,7 @@ an adjacent year beats no indicator at all. A year with nothing before it yields
 
 Two readings of the same filing, for two different jobs:
 
-* ``counts`` — the classes, which the market cap sums price by price (ADR 0014).
+* ``counts`` — the classes, which the market cap sums price by price.
   Served for every ticker, units included: the cap needs the underlying classes
   precisely because a unit's quote prices a bundle.
 * ``outstanding`` — the closing total used by VPA and persisted as scale context.
@@ -271,7 +271,7 @@ def _served_year[Filed](
 
 
 def _scaled(counts: ShareCounts, factor: Decimal) -> ShareCounts:
-    """``counts`` restated onto the current share base (ADR 0027)."""
+    """``counts`` restated onto the current share base."""
     if factor == 1:
         return counts
 
@@ -364,8 +364,8 @@ class MongoSharesReader:
         self._collection = collection
         self._registrant = registrant_resolver
         # Only wired where the price arrives as traded: it dates the chain off
-        # the very series that will be divided by it (ADR 0035). ``None`` leaves
-        # the timeline exactly as ADRs 0033/0034 built it.
+        # the very series that will be divided by it. ``None`` leaves
+        # the timeline on the filed counts alone.
         self._base_changes = base_changes
         self._validations = validation_collection
         # The FCA-derived bundle ratio (``CompanyIdentity.shares_per_unit``,
@@ -390,7 +390,7 @@ class MongoSharesReader:
             # A unit bundles ``per_unit`` underlying shares (1 ON + 2 PN), so the
             # per-*unit* VPA divides by the number of units, aligning book value
             # with the unit's own quoted price (#38). CPC 41 LPA is filed by
-            # economic class and composed separately (ADR 0054).
+            # economic class and composed separately.
             return filed.total / per_unit
         if self._is_unit(ticker):
             logger.warning(
@@ -535,15 +535,15 @@ class MongoSharesReader:
         """The issued classes net of treasury, restated onto the current base.
 
         When the treasury composition cannot be read — no filing for the year, or a
-        scale that will not reconcile against the FRE (ADR 0017) — the issued count
+        scale that will not reconcile against the FRE — the issued count
         is served as it stands and the approximation is logged. It over-counts by
         the buyback (a few percent), where a treasury figure subtracted at a guessed
         scale could be off by a thousand.
 
         The counts served for a year that predates a split/bonus/grupamento are
-        multiplied onto the **current** share base (ADR 0027): the per-share series
+        multiplied onto the **current** share base: the per-share series
         stays continuous, and the count pairs with the price it multiplies — the
-        exchange's as-traded close is divided by exactly the same moves (ADR 0033),
+        exchange's as-traded close is divided by exactly the same moves,
         and a mismatch is worth the whole action: an as-filed pre-bonus count
         against an adjusted price undercounted BBAS3's pre-2023 caps by the bonus.
         The as-filed reading stays derivable: the mirror keeps every filing, and the
@@ -570,7 +570,7 @@ class MongoSharesReader:
         factor = await self._factor(ticker, by_year, served)
         if factor != 1:
             logger.info(
-                "Restating %s %d share counts onto the current base (x%s, ADR 0027)",
+                "Restating %s %d share counts onto the current base (x%s)",
                 ticker,
                 served,
                 factor,
@@ -703,11 +703,11 @@ class MongoSharesReader:
         """The dated share-base moves ``counts`` restates by — see the port.
 
         Read by the price side, which must divide by exactly these because the
-        source publishes the price **as traded** (ADR 0032).
+        source publishes the price **as traded**.
         Same inputs and same chain as ``counts``, deliberately: a price adjusted by
         a *better* factor than the count it multiplies would break the very
         invariance that keeps the cap right. What the price adds is the date each
-        move happened on, which a yearly count series has no use for (ADR 0033).
+        move happened on, which a yearly count series has no use for.
         """
         by_year = await self._by_year(ticker)
         return restatement_timeline(*await self._restatement_inputs(ticker, by_year))
@@ -755,8 +755,8 @@ class MongoSharesReader:
         Both of B3's records are among them because they now bear on the *ratio*
         and not only on the date: a gap holding an action and an issuance leaves
         the counts dirty, and it takes a second witness to say an action was in
-        there — the feed where its factors reconcile with the move (ADR 0038),
-        the tape where they do not (ADR 0037).
+        there — the feed where its factors reconcile with the move,
+        the tape where they do not.
         """
         return (
             {y: c.total for y, c in by_year.items() if c.total is not None},
@@ -775,7 +775,7 @@ class MongoSharesReader:
         """The corporate actions the company declared to CVM, deduplicated.
 
         Every later FRE restates the whole history, so the mirror holds the same
-        event once per year it was filed in (ADR 0016). An event is identified by
+        event once per year it was filed in. An event is identified by
         its approval date and type; the highest ``version`` of it wins, the same
         rule the capital rows use.
         """
@@ -841,7 +841,7 @@ class MongoSharesReader:
 
         Two filed facts order the candidates, in this order:
 
-        * ``version`` — the mirror holds every FRE amendment (ADR 0016), so
+        * ``version`` — the mirror holds every FRE amendment, so
           ingestion time is not enough: the highest amendment stands, whenever it
           happened to be ingested.
         * ``approval_date`` — *within* an amendment, the member is a history of
@@ -975,7 +975,7 @@ class MongoSharesReader:
     async def _read_compositions(self, ticker: str) -> dict[int, CapitalComposition]:
         """The statements' capital composition — the treasury side — per year.
 
-        The mirror holds one per filed period (ADR 0016), so a year has the DFP's
+        The mirror holds one per filed period, so a year has the DFP's
         year-end row *and* the three ITR quarters. The **latest reference date**
         within the year wins: for a closed year that is the DFP's 31-Dec row, and
         for the current year it is the freshest quarter — which is what the live TTM
@@ -1014,11 +1014,11 @@ class MongoSharesReader:
     ) -> list[Decimal]:
         """The composition's issued totals per filed period, units-scale rows only.
 
-        Feeds the split detection of ADR 0028. The **full quarter-by-quarter**
+        Feeds the composite-split detection. The **full quarter-by-quarter**
         series, not the latest-per-year one: a split and a same-year cancellation
         only separate at quarter granularity (VIVT3's 2:1 shows between 2025-Q1 and
         2025-Q2, where the FRE year already fuses them). Each period's scale is
-        reconciled against that year's FRE total (ADR 0017) and a thousands-scale
+        reconciled against that year's FRE total and a thousands-scale
         row is dropped — its rounding forbids the exact-to-the-share ratio the
         detection depends on (LREN3's buyback would round to a false 19/20).
         """

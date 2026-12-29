@@ -46,8 +46,8 @@ def test_the_declared_ratio_beats_the_one_inferred_from_the_counts() -> None:
 
 
 def test_a_composite_action_compounds_through_its_chain() -> None:
-    # VIVT3: a split and a grupamento on one date, which ADR 0027 states it
-    # cannot detect because their combined FRE ratio is dirty. Declared, each
+    # VIVT3: a split and a grupamento on one date, which the count
+    # inference cannot detect because their combined FRE ratio is dirty. Declared, each
     # leg names its own base, so the chain resolves to the x2 it really was.
     filed = {2024: Decimal(1_000_000), 2025: Decimal(2_000_000)}
     declared = [
@@ -74,7 +74,7 @@ def test_an_action_that_does_not_start_from_a_filed_count_is_ignored() -> None:
 
 def test_an_event_filed_with_a_zero_count_falls_back_to_the_inference() -> None:
     # 21 of the 538 declared events carry a zero on one side. The mirror keeps
-    # them (ADR 0016); a ratio cannot be taken from one.
+    # them; a ratio cannot be taken from one.
     filed = {2020: Decimal(100), 2021: Decimal(300)}
     declared = [_action("Desdobramento", 100, 0)]
 
@@ -177,7 +177,7 @@ def test_an_action_is_spent_once_when_two_steps_could_claim_it() -> None:
 
 def test_an_issuance_still_contributes_nothing() -> None:
     # The declared file is silent on issuances, so this falls to the inference,
-    # which reads the dirty ratio as the dilution it is (ADR 0027).
+    # which reads the dirty ratio as the dilution it is.
     filed = {2021: Decimal(1_000_000), 2022: Decimal(1_835_400)}
 
     factors = restatement_factors(filed, actions=[])
@@ -316,7 +316,7 @@ def test_the_feed_does_not_override_a_guess_it_explains_worse() -> None:
     """The feed only outranks the grid's guess when it is the *better*
     explanation of what the tape saw (#202) — a feed present in the window is
     not enough on its own, since the tape's own session can carry noise of
-    its own (up to 10% at its worst, ADR 0035).
+    its own (up to 10% at its worst).
     """
     filed = {2023: Decimal(1_000_000), 2024: Decimal(1_612_000)}  # dirty, 61.2%
     tape = [_change("2024-06-01", "1.65")]
@@ -394,7 +394,7 @@ def test_the_feed_explains_a_gap_holding_several_actions_when_the_counts_agree()
 
 
 def test_the_feed_is_ignored_where_the_counts_do_not_confirm_it() -> None:
-    # The refusal ADR 0034 wrote down: a factor applied where the counts saw
+    # The refusal: a factor applied where the counts saw
     # nothing of the sort is how one split compounded into nine. Oi's counts move
     # x5 across a filing that also holds a 1:10 grupamento — a debt conversion
     # rode along, and no product of factors is that move.

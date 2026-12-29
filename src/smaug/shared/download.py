@@ -10,7 +10,7 @@ server and none of them owns the plumbing: ``ingestion`` takes CVM's statements
 and FRE, ``portfolio`` takes the FCA registry, and ``analysis`` takes B3's
 COTAHIST price series. Importing it out of ``ingestion/infrastructure`` — which
 ``portfolio`` did — reaches into another context's internals, which
-``RULES_LAYERS.md`` rules out.
+``src/smaug/AGENTS.md`` rules out.
 """
 
 from __future__ import annotations

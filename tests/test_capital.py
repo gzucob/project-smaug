@@ -126,7 +126,7 @@ def test_a_treasury_stake_that_swallows_a_class_voids_the_reading() -> None:
     )
 
 
-# --- restatement onto the current share base (ADR 0027) ---
+# --- restatement onto the current share base ---
 
 
 def _factors(**by_year: int) -> dict[int, Decimal]:
@@ -202,8 +202,7 @@ def test_a_composite_action_is_restated_via_the_composition() -> None:
     # VIVT3: the FRE fuses a 2:1 split with a same-year cancellation (1.9734, dirty),
     # so the FRE year alone cannot restate. The composition is dated by quarter and
     # filed in units, so the split reads clean there (1,630,643,696 -> 3,261,287,392
-    # = x2); pre-split years now restate (ADR 0028 — was the missed case of ADR 0027,
-    # which this test used to pin).
+    # = x2); pre-split years now restate.
     factors = _factors_with_composition(
         [1_630_643_696, 3_261_287_392], y2023=1_652_588_360, y2024=3_261_287_392
     )
@@ -221,7 +220,7 @@ def test_a_clean_fre_ratio_ignores_the_composition() -> None:
 
 
 def test_a_composition_split_does_not_restate_a_share_decrease() -> None:
-    # A dirty *shrinking* FRE ratio is a cancellation, never restated (ADR 0027):
+    # A dirty *shrinking* FRE ratio is a cancellation, never restated:
     # the composition is only consulted for a share-increasing dirty ratio, so a
     # clean x2 sitting in the series cannot pull a buyback into a restatement.
     factors = _factors_with_composition(

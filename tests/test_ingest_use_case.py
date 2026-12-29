@@ -1,4 +1,4 @@
-"""Ingestion use case: store, publish, and resilience (plan §5.1)."""
+"""Ingestion use case: store, publish, and resilience."""
 
 import asyncio
 import json
@@ -484,7 +484,7 @@ async def test_no_module_is_paced_by_default() -> None:
 
 
 async def test_the_registrant_travels_from_the_source_onto_what_is_stored() -> None:
-    # The whole read path keys on it (ADR 0030), so a source that names the filer
+    # The whole read path keys on it, so a source that names the filer
     # and a store that drops it would leave the mirror unreadable by company.
     repo = FakeRawIngestionRepository()
     use_case = IngestPortfolioUseCase(

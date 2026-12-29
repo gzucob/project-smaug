@@ -1,4 +1,4 @@
-"""Completeness report use case (plan §6).
+"""Completeness report use case.
 
 Reads the raw mirror and answers, per ticker: which modules arrived, how deep
 they go, and whether the sector-critical signals are present. It only *reads*
@@ -29,9 +29,6 @@ SectorResolver = Callable[[str], Sector]
 def _no_registrant(_ticker: str) -> None:
     """Default: no registrant named, so the mirror is read by ticker as before."""
     return None
-
-
-# --- brapi sector-directed field expectations (plan §6.1) ------------------
 
 
 # --- CVM sector-directed account anchors -----------------------------------
@@ -166,7 +163,7 @@ class CompletenessReportUseCase:
         self._modules = tuple(modules)
         self._profile: ReportProfile = _CvmProfile()
         self._sector_resolver = sector_resolver
-        # A CVM mirror is stored per registrant (ADR 0030), so a ticker that is not
+        # A CVM mirror is stored per registrant, so a ticker that is not
         # the one its company was collected under only finds its modules by code.
         self._registrant_resolver = registrant_resolver
 

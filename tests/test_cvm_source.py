@@ -86,7 +86,7 @@ def test_classify_identifies_every_statement_member() -> None:
     assert _classify("itr_cia_aberta_BPP_ind_2024.csv") == ("BPP", "individual")
     assert _classify("dfp_cia_aberta_DFC_MI_con_2021.csv") == ("DFC", "consolidated")
     assert _classify("dfp_cia_aberta_DFC_MD_ind_2021.csv") == ("DFC", "individual")
-    # Mirrored since ADR 0016 — the mirror does not decide what will be useful.
+    # Mirrored: the mirror does not decide what will be useful.
     assert _classify("dfp_cia_aberta_DVA_con_2021.csv") == ("DVA", "consolidated")
     assert _classify("dfp_cia_aberta_DMPL_ind_2021.csv") == ("DMPL", "individual")
     assert _classify("dfp_cia_aberta_DRA_con_2021.csv") == ("DRA", "consolidated")
@@ -126,7 +126,7 @@ def test_to_payload_mirrors_raw_accounts_without_math(tmp_path: Path) -> None:
     assert payload["ESCALA_MOEDA"] == "MIL"
     assert payload["accounts"][0]["quantity"] == "100.5"  # exact, untouched
     # The discriminators the reader needs to make the selection the mirror no
-    # longer makes for it (ADR 0016).
+    # longer makes for it.
     assert payload["version"] == 1
     assert payload["ordem_exerc"] == "ULTIMO"
 
@@ -281,7 +281,7 @@ async def test_fetch_returns_one_result_per_filed_quarter(tmp_path: Path) -> Non
         r.request["reference_date"] == r.payload["reference_date"] for r in results
     )
     # Every filing names its filer, which is the key the mirror is read by
-    # (ADR 0030) — PETR3 must reach the same statements as PETR4.
+    # — PETR3 must reach the same statements as PETR4.
     assert {r.cvm_code for r in results} == {"9512"}
 
 
@@ -409,7 +409,7 @@ async def test_invalid_archive_is_attached_to_the_run_quarantine(
 def test_build_index_keeps_every_version_and_both_balance_types(
     tmp_path: Path,
 ) -> None:
-    # ADR 0016: the mirror no longer picks the amendment or prefers the
+    # The mirror neither picks the amendment nor prefers the
     # consolidated statement. All three filings are kept — the reader chooses.
     zpath = tmp_path / "dfp_cia_aberta_2021.zip"
     _statement_zip(
@@ -462,7 +462,7 @@ def test_build_index_folds_dfc_methods_and_keeps_the_comparative_period(
     tmp_path: Path,
 ) -> None:
     # The comparative (PENÚLTIMO) describes the *prior* period and is kept as a
-    # statement of its own (ADR 0016) — it used to be dropped at ingestion.
+    # statement of its own — it used to be dropped at ingestion.
     zpath = tmp_path / "dfp_cia_aberta_2021.zip"
     _statement_zip(
         zpath,

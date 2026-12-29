@@ -18,8 +18,7 @@ test functions don't need `@pytest.mark.asyncio`.
 
 ## Naming convention — two styles coexist
 
-Older test files (`test_ingest_use_case.py`,
-`test_portfolio.py`, `test_event_bus.py`, `test_completeness_report.py`,
+Older test files (`test_ingest_use_case.py`, `test_event_bus.py`, `test_completeness_report.py`,
 `test_repository_mapping.py`, `test_cli_format.py`, `test_package_import.py`) use
 `test_should_X_when_Y`. Newer files (`test_analyze.py`, `test_calculator.py`,
 `test_ttm.py`, `test_b3_prices.py`, `test_cvm_source.py`,

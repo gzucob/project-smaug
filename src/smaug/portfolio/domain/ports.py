@@ -43,8 +43,7 @@ class CompanyRegistry(Protocol):
 
 
 class PortfolioRepository(Protocol):
-    """The user's chosen set of watched tickers — stored, not compiled (#151,
-    ADR 0049).
+    """The user's chosen set of watched tickers — stored, not compiled (#151).
 
     ``add``/``remove`` are idempotent: favoriting an already-favorited ticker,
     or un-favoriting one that is not there, is a no-op rather than an error —

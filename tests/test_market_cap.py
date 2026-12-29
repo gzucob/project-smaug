@@ -1,4 +1,4 @@
-"""The market cap summed over a company's listed share classes (ADR 0014)."""
+"""The market cap summed over a company's listed share classes."""
 
 from decimal import Decimal
 

@@ -103,7 +103,7 @@ class CodeSuccession:
         What the **tape** reader walks, and deliberately wider than what the
         price averages: a seam the price refuses to cross is still the session an
         action took effect on, and reading it is how that action gets dated at
-        all (ADR 0043).
+        all.
         """
         return tuple(window.code for window in await self._chain(ticker, since))
 
@@ -330,7 +330,7 @@ class CodeSuccession:
         prints its last session, and on the very next one another starts, at the
         same price. Over the whole window that signature fires 65 times and is
         right nearly always — but "nearly" is what #190 is about, so it is only
-        ever a *proposal*. Two independent records have to agree (ADR 0044):
+        ever a *proposal*. Two independent records have to agree:
 
         * the **tape**, which must offer a candidate of the same class stopping on
           the session immediately before, whose price carries over;
@@ -546,7 +546,7 @@ class SuccessionPriceProvider:
 
     Innermost of the price decorators, so the dividend basis and the restatement
     both see the joined series (a session recovered from an older code still has
-    to be put on today's share base, ADR 0027).
+    to be put on today's share base).
 
     It is here, and not in ``CodeSuccession``, that a seam is finally accepted or
     refused: the answer depends on the restatement timeline, which is read from

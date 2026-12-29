@@ -1,4 +1,4 @@
-"""Reading the mirror by registrant instead of by ticker (ADR 0030).
+"""Reading the mirror by registrant instead of by ticker.
 
 The behaviour worth pinning is the one the old key could not express: ELET3,
 ELET5 and ELET6 are one filer, so one mirrored filing must answer for all three.

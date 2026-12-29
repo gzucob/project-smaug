@@ -37,7 +37,7 @@ def _fake_document(**overrides: object) -> SimpleNamespace:
         "request": {"file": "dfp_cia_aberta_2024.zip", "statement": "DRE"},
         "http_status": 200,
         "payload": {"results": [{"symbol": "PETR4"}]},
-        "cvm_code": None,  # a document filed before the key moved (ADR 0030)
+        "cvm_code": None,  # a document filed before the key moved
     }
     base.update(overrides)
     return SimpleNamespace(**base)

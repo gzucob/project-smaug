@@ -1,10 +1,10 @@
 """Coverage report over the persisted analysis (#47 — the M0 gate).
 
-Answers *"what is true right now"* about the derived data (RULES_DOCS: that
+Answers *"what is true right now"* about the derived data (that
 answer must come from a command, never from prose). For every persisted
 exercise of every ticker it reports, per indicator, a **known status**: a
-value, a null with a named cause (the ``NullReason`` vocabulary of #30/ADR
-0008, attributed upstream by the calculator), or an *unclassified* null — a
+value, a null with a named cause (the ``NullReason`` vocabulary of #30,
+attributed upstream by the calculator), or an *unclassified* null — a
 reportable status of its own, never a silent omission.
 
 Read-only: it reads back through the ``AnalysisRepository`` port and never
@@ -490,9 +490,9 @@ class DoctorReport:
     def unclassified(self) -> int:
         """The exchange-scale coverage gate (#169): a cell with no named cause.
 
-        Every other null already carries a ``NullReason`` an ADR put a name to;
+        Every other null already carries a named ``NullReason``;
         one that does not is either a mapping bug or a cause not yet vocabularied
-        (ADR 0008) — either way, the one finding here that asks for work, not a
+        — either way, the one finding here that asks for work, not a
         state of the world already explained.
         """
         return sum(e.unclassified for t in self.tickers for e in t.exercises)

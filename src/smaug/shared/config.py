@@ -2,7 +2,7 @@
 
 Single source of truth for knobs. Every source is public and unauthenticated —
 CVM's archives and B3's own files and endpoints — so there is no secret here to
-keep out of a public repo (ADR 0041).
+keep out of a public repo.
 """
 
 from __future__ import annotations
@@ -16,11 +16,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # BPA/BPP = balance sheet (assets / liabilities+equity), DRE = income,
 # DFC = cash flow, DMPL = changes in equity, DVA = value added, DRA = comprehensive
 # income. The last three are mirrored but not yet read by an indicator: the mirror
-# does not decide what will turn out to be useful (ADR 0016) — the DMPL already
+# does not decide what will turn out to be useful — the DMPL already
 # settled #78, which the DRE alone could not.
 #
 # The two CAPITAL modules are the odd ones out — share counts, not statements.
-# CAPITAL comes from the FRE file (the primary count, ADR 0004); CAPITAL_DFP comes
+# CAPITAL comes from the FRE file (the primary count); CAPITAL_DFP comes
 # from the statements ZIP and is what carries **treasury shares**. Configurable via
 # ``CVM_MODULES``.
 DEFAULT_CVM_MODULES: tuple[str, ...] = (
@@ -39,15 +39,15 @@ DEFAULT_CVM_MODULES: tuple[str, ...] = (
     "LISTING_B3",
     "CAPITAL_DFP",
     # The FRE's declared corporate actions (split/grupamento/bonificação) with
-    # their approval date — what ADR 0027 infers from count ratios instead.
+    # their approval date — what count ratios alone can only infer.
     "CAPITAL_EVENT",
     # The same events as **B3** publishes them: no share counts, but the last
-    # session quoted on the old base, which is where a price series is cut
-    # (ADR 0033). CVM's member stops after the 2023 FRE; B3 has what follows.
+    # session quoted on the old base, which is where a price series is cut.
+    # CVM's member stops after the 2023 FRE; B3 has what follows.
     "CAPITAL_EVENT_B3",
     # The cash B3 says the company paid, with the closing price each payment went
     # ex against. No published series carries the dividend-adjusted price, so the
-    # third basis is rebuilt from this (ADR 0039).
+    # third basis is rebuilt from this.
     "CASH_DIVIDEND_B3",
 )
 
@@ -75,10 +75,10 @@ class Settings(BaseSettings):
 
     # ---- B3 (the exchange's own published quote series) ----
     # COTAHIST prices the analysis, and nothing else does: the series the
-    # exchange publishes itself (ADR 0032), put on the same base as the share
-    # counts session by session (ADRs 0027/0033) and carrying the dividend basis
-    # rebuilt from B3's payouts (ADR 0039). The vendor chain that preceded it is
-    # gone (ADR 0041) — an absent price now reads as missing, loudly, instead of
+    # exchange publishes itself, put on the same base as the share
+    # counts session by session and carrying the dividend basis
+    # rebuilt from B3's payouts. The vendor chain that preceded it is
+    # gone — an absent price now reads as missing, loudly, instead of
     # being answered by a second source on another basis.
     b3_series_base_url: str = Field(
         default="https://bvmf.bmfbovespa.com.br/InstDados/SerHist"
@@ -125,8 +125,8 @@ class Settings(BaseSettings):
     price_refresh_interval_seconds: int = Field(default=21600, ge=60)
 
     # ---- API (Phase 2 read API + the portfolio's write surface, #151) ----
-    # Every existing read is fetched server-side by the frontend (RULES_FRONTEND:
-    # "no CORS surface"). The one exception is the favorite-ticker toggle, proxied
+    # Every existing read is fetched server-side by the frontend (no CORS
+    # surface). The one exception is the favorite-ticker toggle, proxied
     # through a same-origin Next.js route — so this only ever needs to admit that
     # one server, never the browser directly.
     api_cors_origins: tuple[str, ...] = Field(default=("http://localhost:3000",))

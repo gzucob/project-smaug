@@ -96,7 +96,7 @@ class PriceProvider(Protocol):
     """Provides market data (current quote + per-year history) for a ticker.
 
     Both methods are answered by one source — B3's own series, which carries the
-    last close and every closed year in the same file (ADR 0041). The port stays
+    last close and every closed year in the same file. The port stays
     split from the two below because the *concerns* are distinct, not because
     two vendors used to serve them.
     """
@@ -113,7 +113,7 @@ class SessionPriceProvider(PriceProvider, Protocol):
 
     Only a source publishing the price **as traded** has to offer this: what it
     is for is applying a corporate action to the sessions that preceded it and
-    not to the ones that followed (ADR 0033). A series that arrived pre-adjusted
+    not to the ones that followed. A series that arrived pre-adjusted
     could not offer it — the adjustment had already been folded in upstream.
     """
 
@@ -128,7 +128,7 @@ class CurrentQuoteProvider(Protocol):
     Split from ``PriceProvider`` so the live quote can be sourced independently
     of the year history. Only the price is read: an implementation's own market cap
     is company-wide, and the use case builds the cap itself by summing each listed
-    share class at its own quote (ADR 0014). It is called once per class, so the
+    share class at its own quote. It is called once per class, so the
     ``ticker`` here is a share class symbol (``PETR3``), not only a portfolio one.
     """
 
@@ -153,7 +153,7 @@ class SharesReader(Protocol):
     """Reads a company's outstanding shares for a given fiscal year.
 
     Outstanding, not issued: the shares the company holds in treasury are netted
-    out of both readings below (ADR 0017), so the cap and closing-count measures
+    out of both readings below, so the cap and closing-count measures
     such as BVPS are built on the same denominator. CPC 41 EPS is separate.
     """
 
@@ -170,14 +170,14 @@ class SharesReader(Protocol):
 
         Unlike ``outstanding`` this is served for a unit too: the cap sums the
         underlying classes, which is exactly what a unit's bundle price cannot
-        give (ADR 0014).
+        give.
         """
         ...
 
     async def restatement_timeline(self, ticker: str) -> Sequence[RestatementStep]:
         """The dated share-base moves the counts above were restated by.
 
-        The counts are already restated (ADR 0027); this publishes what they were
+        The counts are already restated; this publishes what they were
         restated *by*, because a price taken as traded has to be divided by the
         same thing. ``cap = price x shares`` is invariant only while both sit on
         one base — pairing an as-traded price with a restated count overstates
@@ -185,7 +185,7 @@ class SharesReader(Protocol):
 
         Dated, and not one factor per year, because the price is a daily series:
         a company's action falls mid-year and the sessions either side of it are
-        quoted on different bases (ADR 0033). Empty when nothing ever moved.
+        quoted on different bases. Empty when nothing ever moved.
         """
         ...
 
@@ -238,7 +238,7 @@ class CashEventReader(Protocol):
 
     Separate from the share side although both come from B3: a payment moves no
     share count, so it never enters the restatement — it only fills the third
-    price basis (ADR 0039).
+    price basis.
     """
 
     async def cash_events(

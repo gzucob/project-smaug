@@ -2,7 +2,7 @@
 
 The application layer depends only on this Protocol; the concrete Beanie
 implementation lives in infrastructure and never leaks its document model
-into the domain (plan §3.1).
+into the domain.
 """
 
 from __future__ import annotations

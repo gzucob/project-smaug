@@ -1,7 +1,7 @@
 """Cash payouts as **B3** publishes them — the exchange's dividend record.
 
 The dividend-adjusted price basis has no published series anywhere: B3's quote
-file carries the price as traded and nothing else (ADR 0032), and the vendor
+file carries the price as traded and nothing else, and the vendor
 that used to supply it was removed. It is rebuilt from this, which is the
 one record complete enough to rebuild it from — 900 rows for Bradesco reaching
 back to 1995-12-28, where the same company's *stock* events number one.
@@ -14,9 +14,9 @@ name, and is paginated. The supplement carries a ``cashDividends`` list of its
 own, and it is *not* the same thing: 32 recent rows against the paginated
 endpoint's 900. A former or reused root is resolved through ``GetDetail`` by the
 stable CVM registrant code, then back to the current supplement. Each hop must
-confirm that same code (ADR 0056).
+confirm that same code.
 
-Mirrored as filed, in B3's vocabulary and pt-BR number format (ADR 0016). Two
+Mirrored as filed, in B3's vocabulary and pt-BR number format. Two
 fields make that worth insisting on:
 
 - ``quotedPerShares`` is 1 or 1000, the same lot-quotation trap the price file
@@ -43,8 +43,8 @@ with 18 rows from 1996-2001 and ``KLABIN S.A.`` with 219, because the short name
 is a different, dead registrant. The response carries no company identity to
 catch that with — its fields are share class, date, value and reference price —
 so a wrong name returns a perfectly valid history of somebody else. Only the
-two spellings of one registrant-verified name are tried, and nothing else
-(ADR 0056).
+two spellings of one registrant-verified name are tried, and nothing else.
+
 """
 
 from __future__ import annotations

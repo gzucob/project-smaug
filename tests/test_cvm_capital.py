@@ -189,7 +189,7 @@ async def test_fetch_joins_the_filed_pna_and_pnb_counts_by_capital_id(
 
 
 async def test_fetch_mirrors_every_filed_version_and_picks_none(tmp_path: Path) -> None:
-    # ADR 0016: which amendment supersedes which is the reader's call, not the
+    # Which amendment supersedes which is the reader's call, not the
     # mirror's. Both are stored; ``MongoCapitalReader`` takes the highest version.
     _write_zip(
         tmp_path / "fre_cia_aberta_2025.zip",

@@ -1,7 +1,7 @@
 """Domain ports for the ingestion context.
 
 Interfaces the application depends on so it never imports infrastructure
-directly (plan §3.1). CVM's archives and B3's endpoints implement
+directly. CVM's archives and B3's endpoints implement
 ``RawDataSource``; tests can substitute a fake without touching the network.
 """
 
@@ -59,7 +59,7 @@ class RawFetchResult:
     payload: Mapping[str, Any]
     # The CVM registrant this filing belongs to (``CD_CVM``). A filing is the
     # company's, not the ticker's — ELET3/5/6 are one filer — so it is the key the
-    # mirror is read by (ADR 0030). ``None`` when the source names no filer.
+    # mirror is read by. ``None`` when the source names no filer.
     cvm_code: str | None = None
     # Identity of the immutable source archive, when this result came from one.
     artifact_id: str | None = None

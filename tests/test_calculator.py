@@ -78,7 +78,7 @@ def test_nonfinancial_computes_all_indicators() -> None:
     assert ind.net_debt_to_ebit == Decimal("1.25")  # 1500 / 1200 annual EBIT
     assert ind.net_debt_to_equity == Decimal("0.25")  # 1500 / 6000
     assert ind.debt_to_equity == Decimal(2000) / Decimal(6000)  # gross debt / equity
-    # ADR 0029: the two sit on different slices and are NOT complements. Third-party
+    # The two sit on different slices and are NOT complements. Third-party
     # capital comes off the CONSOLIDATED equity (minority interest is equity, not
     # debt); the equity share is the controllers'. What they leave between them —
     # here 5 pp — is the minority's 600.
@@ -99,7 +99,7 @@ def test_nonfinancial_computes_all_indicators() -> None:
     assert ind.payout_cash_paid_in_period == Decimal(600) / Decimal(900)
     assert ind.dividend_yield == Decimal("0.05")  # R$ 0.60 / paper price R$ 12
     # Consolidated EBIT/EBITDA include the minority-owned operations, so EV adds
-    # the R$600 non-controlling interest to cap + net debt (ADR 0057).
+    # the R$600 non-controlling interest to cap + net debt.
     assert ind.non_controlling_interests == Decimal(600)
     assert ind.enterprise_value == Decimal(14100)
     assert ind.ev_ebitda == Decimal(14100) / Decimal(1600)
@@ -115,7 +115,7 @@ def test_nonfinancial_computes_all_indicators() -> None:
 
 
 def test_total_slice_variants_pair_slice_with_slice() -> None:
-    # ADR 0026: the `_total` variants divide the consolidated result (minority
+    # The `_total` variants divide the consolidated result (minority
     # included) by the consolidated denominator; the bare names keep the
     # controllers' slice on both sides. Neither mixes.
     financials = replace(
@@ -175,7 +175,7 @@ _BANK_UNMAPPED = _FINANCIAL_UNMAPPED | frozenset({"current_financial_investments
 
 
 def _mapped_bank() -> StandardizedFinancials:
-    """A bank as the CVM mapper actually builds it (ADR 0058).
+    """A bank as the CVM mapper actually builds it.
 
     It carries the faithful CVM lines, but never calls 3.05 EBIT and never turns
     closing/partial accounts into regulatory ratios. A bank files no debt line or
@@ -253,8 +253,8 @@ def test_bank_null_reasons_name_each_cause() -> None:
     )  # no shares
 
     # Cause 1 — genuinely meaningless for a bank: it reports Basileia, not net debt
-    # / EV-EBITDA, and has no EBITDA (ADR 0010). ADR 0015 adds the three the
-    # mapping settled: a bank's balance sheet has no current/non-current split, so
+    # / EV-EBITDA, and has no EBITDA. Three more follow
+    # from the mapping: a bank's balance sheet has no current/non-current split, so
     # its current ratio and P/working-capital are unbuildable, and its statutory
     # ROIC denominator (consolidated equity + net debt) inherits that verdict.
     assert ind.null_reasons["net_debt"] is NullReason.INAPPLICABLE_REGIME
@@ -299,11 +299,11 @@ def test_bank_null_reasons_name_each_cause() -> None:
 
 
 def test_insurer_null_reasons_split_by_regime() -> None:
-    # ADR 0010: an insurer is the near-mirror of a bank — generic operating
+    # An insurer is the near-mirror of a bank — generic operating
     # margins are degenerate under its filed schema, so they are inapplicable.
-    # ADR 0015: unlike a bank, it files a corporate-shaped balance sheet, so its
+    # Unlike a bank, it files a corporate-shaped balance sheet, so its
     # current ratio computes; but this filing does not establish a complete debt
-    # perimeter. Absence is not evidence of zero (ADR 0059).
+    # perimeter. Absence is not evidence of zero.
     insurer = StandardizedFinancials(
         reference_date=_Q3,
         sector=Sector.INSURER,
@@ -447,7 +447,7 @@ def test_incomplete_debt_coverage_precedes_a_missing_market_input() -> None:
 
 
 def test_applicability_follows_the_filed_regime_not_the_sector() -> None:
-    # The CXSE3 case (ADR 0006/0020): an insurer by sector that files as a holding.
+    # The CXSE3 case: an insurer by sector that files as a holding.
     # Applicability is a property of the chart of accounts the company *uses*, so
     # this filer is judged as the corporate it files as — the insurer's suppressed
     # margins are not applied to it, and a null it does have gets a filed cause.
@@ -459,7 +459,7 @@ def test_applicability_follows_the_filed_regime_not_the_sector() -> None:
         net_income=Decimal(2500),
         revenue=Decimal(4000),
         filed_regime=AccountingRegime.CORPORATE,
-        # Filing corporately, it is now *mapped* corporately (ADR 0015), so nothing
+        # Filing corporately, it is now *mapped* corporately, so nothing
         # is deliberately skipped for it — its unmapped set is empty.
         unmapped_fields=frozenset(),
     )
@@ -565,7 +565,7 @@ def test_basic_and_company_multiples_survive_a_missing_cpc41_share_input() -> No
 
 
 def test_missing_shares_blames_the_share_count_not_the_price() -> None:
-    # The cap sums the company's share classes (ADR 0014), so the use case is the
+    # The cap sums the company's share classes, so the use case is the
     # one that knows which input it was missing and hands the reason over. Here
     # the year's price is present and the filed count is not.
     ind = compute(
@@ -766,7 +766,7 @@ def test_balance_sheet_liabilities_exclude_the_minority_interest() -> None:
     assert ind.equity == Decimal(6000)
     assert ind.equity_total == Decimal(6500)
     # The ratio is the published figure over the published assets, so a reader can
-    # check it on the screen (ADR 0029) — which is what it was not before.
+    # check it on the screen — which is what it was not before.
     assert ind.liabilities_to_assets == ind.total_liabilities / ind.total_assets
     # And the pair does not close to 1: the 500 of minority interest is neither a
     # creditor's claim nor the listed shareholders'. Stated as the identity in

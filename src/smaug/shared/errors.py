@@ -39,15 +39,15 @@ class SourceError(SmaugError):
     Every source raises from this one family — CVM's archives and B3's files and
     endpoints alike — so the ingestion use case keeps a single error root to
     handle. It was called ``BrapiError`` while brapi was the first source; the
-    name outlived the vendor by a year and was corrected when it was removed
-    (ADR 0041).
+    name outlived the vendor by a year and was corrected when it was removed.
+
     """
 
 
 class SourceAuthError(SourceError):
     """Credentials missing or rejected (HTTP 401). The whole run must stop.
 
-    No source needs a credential today (ADR 0041) — kept because the use case's
+    No source needs a credential today — kept because the use case's
     "stop the run" branch is about the class of failure, not about who raises it.
     """
 

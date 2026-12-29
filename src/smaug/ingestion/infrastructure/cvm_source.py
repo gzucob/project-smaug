@@ -5,7 +5,7 @@ CVM ships one yearly ZIP with
 statement CSVs it contains, and serves each ticker/statement from the in-memory
 index.
 
-**The mirror stores everything and chooses nothing** (ADR 0016). It used to
+**The mirror stores everything and chooses nothing**. It used to
 decide, at ingestion time, which version superseded which, that the consolidated
 statement beat the individual one, and that the comparative column was not worth
 keeping — and each of those choices destroyed data that cannot be recovered
@@ -14,7 +14,7 @@ without re-ingesting. So one document is emitted per
 (``analysis/infrastructure/mongo_fundamentals.py``) makes the selection, where it
 can be revised without another download.
 
-The statement CSVs are read directly (ADR 0009), not through pycvm: pycvm's
+The statement CSVs are read directly, not through pycvm: pycvm's
 reader crashed on the real DMPL, and — worse — its parallel batch reader
 desynchronised on a duplicated head row and silently dropped whole consolidated
 collections (#55), so we mirrored parent-only statements without noticing.
@@ -94,7 +94,7 @@ _DOCUMENT_PREFIX: dict[str, str] = {
 
 # Every statement member the ZIP carries. BPA/BPP/DRE/DFC are what the indicators
 # read today; DMPL/DVA/DRA are mirrored because the mirror is not the place to
-# decide what will be useful later (ADR 0016) — the DMPL in particular carries the
+# decide what will be useful later — the DMPL in particular carries the
 # controllers/minority attribution the DRE sometimes files blank (#78).
 STATEMENT_MODULES: tuple[str, ...] = ("BPA", "BPP", "DRE", "DFC", "DMPL", "DVA", "DRA")
 
@@ -296,8 +296,8 @@ def _account(row: Mapping[str, str]) -> dict[str, Any]:
     return account
 
 
-# One statement is identified by all of these. Collapsing any of them is what ADR 0016
-# stopped doing: they are different filings, not duplicates.
+# One statement is identified by all of these. Never collapse any of
+# them: they are different filings, not duplicates.
 #
 # ``period_start`` (DT_INI_EXERC) is part of the identity because an ITR income
 # statement files the *same* reference date twice — once accumulated from 01-Jan, once
@@ -384,7 +384,7 @@ class CvmDataSource:
 
         One result per
         ``(reference_date, version, balance_type, ordem_exerc, period_start)`` — the
-        mirror keeps all of them (ADR 0016). So an ITR year yields Q1/Q2/Q3, each in
+        mirror keeps all of them. So an ITR year yields Q1/Q2/Q3, each in
         both balance types, once per amendment, with its comparative alongside, and
         each income statement in both the columns CVM files it in: accumulated from
         01-Jan, and the isolated quarter (#83). 404 only when the filer has no such
@@ -542,7 +542,7 @@ class CvmDataSource:
     def _build_index(self, archive_path: Path) -> dict[str, list[_Statement]]:
         """Index every statement filed by a wanted CVM code (sync; runs in a thread).
 
-        Nothing is selected or collapsed here (ADR 0016) — every
+        Nothing is selected or collapsed here — every
         ``(reference_date, version, balance_type, ordem_exerc, period_start)`` the ZIP
         carries is kept, and the reader decides which of them it wants.
         """

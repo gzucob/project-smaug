@@ -1,7 +1,7 @@
 """Beanie-backed implementation of ``RawIngestionRepository``.
 
 The document model never leaks: ``_to_entity`` / ``_to_document`` do the
-translation inside the repository (plan §3.1). Append-only — ``add`` never
+translation inside the repository. Append-only — ``add`` never
 overwrites; an identical source fact returns its existing document instead.
 """
 
@@ -86,7 +86,7 @@ class BeanieRawIngestionRepository:
         """The newest snapshot for a module, keyed by registrant when one is given.
 
         A ticker outside the company it was collected under finds nothing on the
-        ticker key (ADR 0030): the mirror stores ELET3/5/6 once, under the filer.
+        ticker key: the mirror stores ELET3/5/6 once, under the filer.
         So a caller that can name the registrant passes it, and only a caller
         that cannot falls back to the ticker.
         """
@@ -103,7 +103,7 @@ class BeanieRawIngestionRepository:
         return self._to_entity(document) if document is not None else None
 
     async def unlinked_tickers(self) -> tuple[str, ...]:
-        """Tickers with CVM documents mirrored before the key moved (ADR 0030)."""
+        """Tickers with CVM documents mirrored before the key moved."""
         collection = RawIngestionDocument.get_pymongo_collection()
         tickers = await collection.distinct("ticker", self._unlinked())
         return tuple(sorted(str(ticker) for ticker in tickers))

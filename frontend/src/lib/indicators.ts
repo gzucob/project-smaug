@@ -65,7 +65,7 @@ export interface IndicatorSpec {
 }
 
 /**
- * The two statement slices (ADR 0026).
+ * The two statement slices.
  *
  * A bare indicator name is always the **controllers'** slice — what accrues to
  * the listed shares. Its `_total` sibling is the consolidated group, minority
