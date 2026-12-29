@@ -14,6 +14,7 @@ import pytest
 from scripts.installer import build_compose_release as release
 from scripts.installer import release_snapshot
 
+from smaug.shared.runtime_release import CalculationStep, Runtime
 from tests.test_distribution_snapshot import make_snapshot
 from tests.test_distribution_snapshot import snapshot as snapshot_tools
 
@@ -49,8 +50,14 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
         "mongo_major": 8,
         "manifest_sha256": release.sha256(snapshot / "manifest.json"),
         "data_revision": "f" * 64,
+        "postgres_major": 17,
+        "source_parser": "v1",
+        "calculation_contract": "v2",
+        "code_sha256": "e" * 64,
     }
     monkeypatch.setattr(release, "snapshot_contract", lambda _, **kwargs: contract)
+    step = CalculationStep(previous="v1", target="v2", indicators=("all",))
+    monkeypatch.setattr(release, "TRANSITIONS", (step,))
     assets = tmp_path / "assets"
     shutil.copytree(release.ASSETS, assets)
     (assets / "unexpected.txt").write_text("not part of the package")
@@ -103,6 +110,21 @@ def test_package_binds_snapshot_and_has_portable_entrypoints(
             "compose": zipped.read(app + "compose.yaml").decode(),
         }
         assert manifest["snapshot"] == contract
+        assert manifest["software"] == {
+            **contract,
+            "transitions": [{"previous": "v1", "target": "v2", "indicators": ["all"]}],
+        }
+        # An installation using the earlier contract accepts this ZIP release.
+        installed = json.loads(json.dumps(manifest))
+        del installed["software"]
+        installed["snapshot"]["calculation_contract"] = "v1"
+        current, candidate = (
+            Runtime(manifest=json.dumps(data), compose=runtime["compose"])
+            for data in (installed, manifest)
+        )
+        assert candidate.metadata.software.affected("v1") == ("all",)
+        with pytest.raises(ValueError, match="identity"):
+            current.check_successor(candidate)
         assert manifest["files"] == {
             name: hashlib.sha256(zipped.read(app + name)).hexdigest()
             for name in names - {"release-manifest.json", "SHA256SUMS"}

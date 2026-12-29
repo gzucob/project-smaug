@@ -1,41 +1,28 @@
-"""Publish only the formula changes registered by the target software."""
+"""Declare the calculation contracts this software can upgrade from."""
 
-from collections.abc import Awaitable, Callable
+from itertools import pairwise
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
-from smaug.analysis.domain.indicators import CALCULATION_CONTRACT_VERSION
+from smaug.analysis.domain.indicators import (
+    CALCULATION_CONTRACT_VERSION,
+    PREVIOUS_CALCULATION_CONTRACTS,
+)
 from smaug.shared.runtime_release import CalculationStep, RuntimeContract
 
-# New calculation contracts ship their ordered changes and local analysis
-# handlers together. Never run commands or SQL from release metadata.
-TRANSITIONS: tuple[CalculationStep, ...] = ()
-HANDLERS: dict[str, Callable[[AsyncSession], Awaitable[None]]] = {}
+# Installed upgraders require a path between contracts and a name for its scope.
+# The background synchronization recalculates every result saved under another
+# contract, so the scope is always complete.
+TRANSITIONS: tuple[CalculationStep, ...] = tuple(
+    CalculationStep(previous=previous, target=target, indicators=("all",))
+    for previous, target in pairwise(
+        (*PREVIOUS_CALCULATION_CONTRACTS, CALCULATION_CONTRACT_VERSION)
+    )
+)
 
 
-def required_indicators(contract: RuntimeContract, previous: str) -> tuple[str, ...]:
-    """Reject missing handlers and discrepancies with the installed image."""
+def check_contract(contract: RuntimeContract, previous: str) -> None:
+    """Reject a release that differs from its image or cannot follow ``previous``."""
     if contract.calculation_contract != CALCULATION_CONTRACT_VERSION:
         raise ValueError("Unexpected target calculation contract")
     if contract.transitions != TRANSITIONS:
         raise ValueError("Runtime calculation transitions differ from image")
-    affected = contract.affected(previous)
-    if set(affected).difference(HANDLERS):
-        raise ValueError("Missing software recalculation handler")
-    return affected
-
-
-async def recalculate(
-    sessions: async_sessionmaker[AsyncSession], contract: RuntimeContract, previous: str
-) -> None:
-    """Commit the affected groups together, independently of source checkpoints."""
-    affected = required_indicators(contract, previous)
-    if not affected:
-        return
-    async with sessions.begin() as session:
-        for indicator in affected:
-            await HANDLERS[indicator](session)
-        await session.execute(
-            text("UPDATE ui_data_revision SET generation = generation + 1 WHERE id = 1")
-        )
+    contract.affected(previous)

@@ -1,13 +1,19 @@
-"""Verify version discovery, ordered recalculation, and database protection."""
+"""Verify version discovery and calculation contract compatibility."""
 
 import hashlib
 import json
+from itertools import pairwise
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import Mock
 
 import httpx
 import pytest
 
+from smaug.analysis.domain.indicators import (
+    CALCULATION_CONTRACT_VERSION,
+    PREVIOUS_CALCULATION_CONTRACTS,
+    indicator_contracts,
+)
 from smaug.analysis.infrastructure import software_recalculation as calculations
 from smaug.shared.infrastructure import runtime_upgrade, software_status
 from smaug.shared.runtime_release import Runtime
@@ -29,29 +35,32 @@ def changed(schema: str = "001") -> Runtime:
     return Runtime(manifest=json.dumps(data), compose=candidate.compose)
 
 
-async def test_skipped_contracts_run_once_in_order(
+def test_image_accepts_only_its_declared_contract_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract = changed().metadata.software
-    monkeypatch.setattr(calculations, "TRANSITIONS", contract.transitions)
+    with pytest.raises(ValueError, match="Unexpected target"):
+        calculations.check_contract(contract, "v1")
     monkeypatch.setattr(calculations, "CALCULATION_CONTRACT_VERSION", "v3")
-    with pytest.raises(ValueError, match="Missing"):
-        calculations.required_indicators(contract, "v1")
-    calls = []
+    with pytest.raises(ValueError, match="differ from image"):
+        calculations.check_contract(contract, "v1")
+    monkeypatch.setattr(calculations, "TRANSITIONS", contract.transitions)
+    for previous in ("v1", "v2", "v3"):
+        calculations.check_contract(contract, previous)
+    with pytest.raises(ValueError, match="calculation_contract"):
+        calculations.check_contract(contract, "unknown")
 
-    async def roe(session: object) -> None:
-        calls.append("roe")
 
-    async def pe(session: object) -> None:
-        calls.append("pe")
-
-    monkeypatch.setattr(calculations, "HANDLERS", {"roe": roe, "pe": pe})
-    sessions = MagicMock()
-    session = AsyncMock()
-    sessions.begin.return_value.__aenter__.return_value = session
-    await calculations.recalculate(sessions, contract, "v1")
-    assert calls == ["roe", "pe"]
-    session.execute.assert_awaited_once()
+def test_contract_changes_keep_their_history() -> None:
+    history = (*PREVIOUS_CALCULATION_CONTRACTS, CALCULATION_CONTRACT_VERSION)
+    # Append the new version here. Never replace a released one: installations
+    # still using it would stop receiving updates.
+    assert history == ("last_traded_price_v1",)
+    assert [(s.previous, s.target) for s in calculations.TRANSITIONS] == list(
+        pairwise(history)
+    )
+    # Results saved under earlier versions stay readable until recalculated.
+    assert all(indicator_contracts(version) for version in history)
 
 
 def test_discovery_skips_incompatible_and_prerelease(
