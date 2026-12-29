@@ -82,6 +82,20 @@ O comando pode ser executado novamente. Snapshots novos já incluem essas seçõ
 O `sync-updates` publica alterações de registros brutos e decisões de validação
 que afetam as seções.
 
+### Quando mudar a versão do cálculo
+
+Mude `CALCULATION_CONTRACT_VERSION`, em `src/smaug/analysis/domain/indicators.py`,
+quando os resultados salvos precisarem ser refeitos: fórmula alterada, indicador
+novo ou correção de leitura que deixe valores, proventos ou composições errados nas
+instalações existentes. Acrescente a versão substituída ao fim de
+`PREVIOUS_CALCULATION_CONTRACTS`; sem isso, quem usa a versão anterior deixa de
+receber a atualização. Mantenha `indicator_contracts` capaz de descrever as versões
+anteriores, pois elas continuam visíveis até o fim do recálculo. Mudanças de tela ou
+de desempenho não exigem outra versão.
+
+Depois da mudança, é preciso certificar um novo snapshot. Nas instalações
+existentes, a sincronização em segundo plano recalcula tudo uma vez.
+
 A API documenta seus contratos em `/docs`. `/health` identifica o processo e o
 commit. `/ready` verifica a conexão com os dois bancos, confere a migração do
 PostgreSQL e informa se há análises publicadas. A checagem do MongoDB usa um
