@@ -840,6 +840,21 @@ async def test_period_share_classes_keep_each_fca_years_economic_rights(
     assert classes(cnpj, 2017) == ()
 
 
+async def test_a_numeric_fca_code_names_no_period_share_class(tmp_path: Path) -> None:
+    cnpj = "08.902.291/0001-15"
+    _fca_archive(tmp_path, 2025, [[cnpj, "25585", "Ações Ordinárias", "1"]])
+    _fca_archive(tmp_path, 2026, [[cnpj, "CMIN3", "Ações Ordinárias", "1"]])
+
+    async with httpx.AsyncClient() as http:
+        history = CvmSecurityHistory(
+            http, through=2026, since=2025, cache_dir=str(tmp_path)
+        )
+        classes = await history.period_share_classes()
+
+    assert classes(cnpj, 2025) == ()
+    assert classes(cnpj, 2026) == (PerShareClass.ORDINARY,)
+
+
 async def test_the_names_a_registrant_filed_come_from_every_year(
     tmp_path: Path,
 ) -> None:

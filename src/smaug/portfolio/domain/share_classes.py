@@ -163,7 +163,10 @@ def per_share_class_from_symbol(symbol: str, kind: ShareKind) -> PerShareClass:
     """
     if kind is ShareKind.COMMON:
         return PerShareClass.ORDINARY
-    suffix = symbol.upper().strip()[4:]
+    code = symbol.upper().strip()
+    if code.isdigit():  # a filed number is not a ticker, so it names no subclass
+        return PerShareClass.PREFERRED
+    suffix = code[4:]
     if suffix == "5":
         return PerShareClass.PREFERRED_A
     if suffix == "6":

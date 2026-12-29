@@ -416,6 +416,45 @@ async def test_fca_code_shape_conflicting_with_filed_class_stays_unresolved(
     row = _row(
         number=301,
         cnpj=cnpj,
+        code="CMI-5",
+        kind=InstrumentKind.COMMON_SHARE,
+        per_share_class=PerShareClass.ORDINARY,
+    )
+    recovered = await FcaPlaceholderRecovery(
+        _Resolver(company),
+        _Archive({"CMIN3": _Quote(date(2026, 2, 2), isin="BRCMINACNOR2", especi="ON")}),
+        snapshot_year=2026,
+        today=date(2026, 8, 1),
+    ).recover((row,))
+
+    async with httpx.AsyncClient() as http:
+        registry = CvmCompanyRegistry(http, year=2026, cache_dir=str(tmp_path))
+        merged, _ = registry._merge_placeholder_result(
+            {"CMI-5": _listed_class_identity("CMI-5", cnpj)},
+            recovered,
+            placeholder_rows=(row,),
+        )
+
+    mapping = merged["CMIN3"].share_class_mappings[0]
+    assert mapping.status is ShareClassMappingStatus.UNRESOLVED
+    assert mapping.symbol is None
+    assert mapping.resolution_reason is ShareClassMappingReason.FCA_CODE_CLASS_CONFLICT
+    assert merged["CMIN3"].share_classes == ()
+
+
+async def test_numeric_fca_code_on_ordinary_share_yields_to_proven_b3_class(
+    tmp_path: Path,
+) -> None:
+    cnpj = "08.902.291/0001-15"
+    company = OfficialRegistrant(
+        cvm_code="123",
+        cnpj=cnpj,
+        issuing_company="CMIN",
+        security_codes=(OfficialSecurityCode("CMIN3", "BRCMINACNOR2"),),
+    )
+    row = _row(
+        number=301,
+        cnpj=cnpj,
         code="25585",
         kind=InstrumentKind.COMMON_SHARE,
         per_share_class=PerShareClass.ORDINARY,
@@ -436,10 +475,26 @@ async def test_fca_code_shape_conflicting_with_filed_class_stays_unresolved(
         )
 
     mapping = merged["CMIN3"].share_class_mappings[0]
-    assert mapping.status is ShareClassMappingStatus.UNRESOLVED
-    assert mapping.symbol is None
-    assert mapping.resolution_reason is ShareClassMappingReason.FCA_CODE_CLASS_CONFLICT
-    assert merged["CMIN3"].share_classes == ()
+    assert merged["CMIN3"].share_classes == (ShareClass("CMIN3", ShareKind.COMMON),)
+    assert len(merged["CMIN3"].share_class_mappings) == 1
+    assert mapping.status is ShareClassMappingStatus.RESOLVED
+    assert mapping.symbol == "CMIN3"
+    assert mapping.resolution_reason is ShareClassMappingReason.B3_CODE_PRECEDENCE
+    assert {(item.symbol, item.source) for item in mapping.code_evidence} == {
+        ("25585", "cvm_fca"),
+        ("CMIN3", "b3_get_detail"),
+    }
+
+
+def test_numeric_fca_code_names_no_preferred_subclass() -> None:
+    assert (
+        ShareClass("25585", ShareKind.PREFERRED).per_share_class
+        is PerShareClass.PREFERRED
+    )
+    assert (
+        ShareClass("ABCD5", ShareKind.PREFERRED).per_share_class
+        is PerShareClass.PREFERRED_A
+    )
 
 
 async def test_non_unit_selects_the_class_matching_the_fca_label() -> None:

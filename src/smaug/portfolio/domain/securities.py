@@ -133,7 +133,7 @@ def share_class_suffix(code: str) -> str | None:
     is deliberately not a class here: it bundles two of them and sits on its own
     share base, so it can never inherit an ON's series nor lend it one.
     """
-    if len(code) != 5:
+    if len(code) != 5 or code.isdigit():
         return None
     suffix = code[4]
     return suffix if suffix in "3456" else None
