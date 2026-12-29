@@ -12,7 +12,8 @@ familiar symbol never authorizes an identity.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Protocol
@@ -36,7 +37,16 @@ from smaug.portfolio.domain.share_classes import (
     mapping_for_share_class,
 )
 from smaug.portfolio.domain.universe import is_trading_code
-from smaug.shared.errors import SourceError
+from smaug.shared.errors import (
+    SourceError,
+    SourceRateLimitError,
+    SourceTimeoutError,
+    SourceUnexpectedStatusError,
+)
+
+# B3's published series starts here; an older listing has no earlier year to read.
+_FIRST_COTAHIST_YEAR = 1986
+_REGISTRANT_ATTEMPTS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,11 +155,13 @@ class FcaPlaceholderRecovery:
         *,
         snapshot_year: int,
         today: date | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._resolver = resolver
         self._archive = archive
         self._snapshot_year = snapshot_year
         self._today = today or date.today()
+        self._sleep = sleep
 
     async def __call__(self, rows: tuple[FcaPlaceholderRow, ...]) -> FcaRecoveryResult:
         return await self.recover(rows)
@@ -175,9 +187,7 @@ class FcaPlaceholderRecovery:
             result = registrants.get(key)
             if result is None:
                 try:
-                    result = await self._resolver.resolve_by_cvm(
-                        row.cd_cvm, cnpj=row.cnpj
-                    )
+                    result = await self._registrant(row.cd_cvm, row.cnpj)
                 except Exception as exc:  # source adapters expose typed failures
                     result = exc
                 registrants[key] = result
@@ -203,6 +213,16 @@ class FcaPlaceholderRecovery:
                 snapshot_year=self._snapshot_year, findings=tuple(findings)
             ),
         )
+
+    async def _registrant(self, cvm_code: str, cnpj: str) -> OfficialRegistrant:
+        for attempt in range(1, _REGISTRANT_ATTEMPTS):
+            try:
+                return await self._resolver.resolve_by_cvm(cvm_code, cnpj=cnpj)
+            except SourceError as exc:
+                if not _is_transient(exc):
+                    raise
+                await self._sleep(2.0 ** (attempt - 1))
+        return await self._resolver.resolve_by_cvm(cvm_code, cnpj=cnpj)
 
     async def _recover_row(
         self, row: FcaPlaceholderRow, company: OfficialRegistrant
@@ -421,6 +441,12 @@ def _finding(
     )
 
 
+def _is_transient(error: SourceError) -> bool:
+    if isinstance(error, SourceUnexpectedStatusError):
+        return error.status_code >= 500
+    return isinstance(error, (SourceTimeoutError, SourceRateLimitError))
+
+
 def _registrant_failure(error: Exception) -> str:
     code = getattr(error, "code", None)
     return f"b3-{code}" if isinstance(code, str) and code else "b3-resolution-failed"
@@ -536,7 +562,7 @@ def _window(
 def _years(start: date | None, end: date | None, snapshot_year: int) -> range:
     first = start.year if start is not None else snapshot_year
     last = end.year if end is not None else snapshot_year
-    return range(min(first, last), max(first, last) + 1)
+    return range(max(min(first, last), _FIRST_COTAHIST_YEAR), max(first, last) + 1)
 
 
 def _in_window(session: date, start: date | None, end: date | None) -> bool:
