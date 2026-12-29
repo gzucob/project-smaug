@@ -47,6 +47,8 @@ class RefreshScope:
     previously_rejected_codes: frozenset[str] = frozenset()
     previously_unscoped_price_rejection: bool = False
     retry_tickers: frozenset[str] = frozenset()
+    # Saved under another calculation contract, whatever their inputs say.
+    outdated_tickers: frozenset[str] = frozenset()
     ingestion_errors: Mapping[str, str] = field(default_factory=dict)
     sections: SectionRefreshScope = SectionRefreshScope()
 

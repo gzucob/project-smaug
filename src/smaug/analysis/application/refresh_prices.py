@@ -168,8 +168,7 @@ class RefreshPricesUseCase:
         analysis = await self._analyses.latest(ticker)
         quote = await self._prices.get(ticker)
         known_gap = (
-            analysis is not None
-            and analysis.price is None
+            (analysis is None or analysis.price is None)
             and quote.price is None
             and quote.price_null_reason
             in {NullReason.MISSING_PRICE, NullReason.PRICE_SYMBOL_NOT_FOUND}

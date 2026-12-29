@@ -8,10 +8,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from mcp import Client, StdioServerParameters
 
-from smaug.analysis.infrastructure.software_recalculation import (
-    recalculate,
-    required_indicators,
-)
+from smaug.analysis.infrastructure.software_recalculation import check_contract
 from smaug.shared.config import get_settings
 from smaug.shared.infrastructure.runtime_upgrade import Upgrade
 from smaug.shared.infrastructure.software_status import record_runtime
@@ -23,7 +20,6 @@ from smaug.shared.installation_state import (
     load_state,
 )
 from smaug.shared.runtime_release import Runtime
-from smaug.shared.sql_db import create_engine, create_session_factory
 
 
 def check_image(package: Path, code_digest: Path = Path("/app/code_digest")) -> None:
@@ -39,22 +35,9 @@ def check_image(package: Path, code_digest: Path = Path("/app/code_digest")) -> 
         raise InstallationError("Backend image does not match runtime")
     # Alembic rejects revisions outside this upgrade path.
     list(scripts.iterate_revisions(head, previous))
-    required_indicators(
+    check_contract(
         candidate.metadata.software, (package / "previous-calculation").read_text()
     )
-
-
-async def apply_calculations(package: Path) -> None:
-    """Run the target image's registered local calculations after migrations."""
-    runtime = Runtime.model_validate_json((package / "candidate.json").read_bytes())
-    previous = (package / "previous-calculation").read_text()
-    engine = create_engine(get_settings())
-    try:
-        await recalculate(
-            create_session_factory(engine), runtime.metadata.software, previous
-        )
-    finally:
-        await engine.dispose()
 
 
 async def probe_mcp() -> None:
@@ -78,7 +61,8 @@ def read_reply() -> str:
 
 def main(mode: str) -> None:
     if mode == "recalculate":
-        asyncio.run(apply_calculations(Path("/input")))
+        # Upgraders of earlier packages still request this step. The background
+        # synchronization recalculates once the new software is active.
         return
     if mode == "probe":
         asyncio.run(probe_mcp())

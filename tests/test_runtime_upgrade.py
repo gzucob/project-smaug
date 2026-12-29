@@ -239,10 +239,12 @@ def test_same_version_skips_migration_and_backup(
 
 
 @pytest.mark.parametrize("schema", ["001", "003"])
-def test_calculation_upgrade_protects_database_and_runs_after_schema(
+@pytest.mark.parametrize("first_use", [False, True])
+def test_contract_change_activates_without_recalculating(
     upgrade: upgrades.Upgrade,
     monkeypatch: pytest.MonkeyPatch,
     schema: str,
+    first_use: bool,
 ) -> None:
     from tests.test_software_updates import changed
 
@@ -250,27 +252,15 @@ def test_calculation_upgrade_protects_database_and_runs_after_schema(
     monkeypatch.setattr(upgrades, "published", lambda _: candidate)
     actions: list[str] = []
     upgrade.host = lambda name, action: actions.append(action)
-    upgrade.run(True, confirm=lambda version: version == candidate.metadata.version)
+    upgrade.run(not first_use, first_use=first_use)
+    assert upgrade.state.active == candidate
+    assert "recalculate" not in actions
     assert isinstance(upgrade.pg, Mock)
-    upgrade.pg.backup.assert_called_once_with("001")
-    assert actions.index("recalculate") < actions.index("probe")
-    if schema == "003":
-        assert actions.index("migrate") < actions.index("recalculate")
-    else:
-        assert "migrate" not in actions
+    assert upgrade.pg.backup.call_count == int(schema == "003")
 
 
-def test_first_use_defers_recalculation_until_mirror_is_ready(
-    upgrade: upgrades.Upgrade, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from tests.test_software_updates import changed
-
-    monkeypatch.setattr(upgrades, "published", lambda _: changed())
-    assert isinstance(upgrade.pg, Mock)
-    upgrade.pg.mirror_ready.return_value = False
-    upgrade.run(False, first_use=True)
-    assert upgrade.state.active == runtime()
-    upgrade.pg.backup.assert_not_called()
+def test_earlier_upgraders_can_still_request_the_recalculation_step() -> None:
+    launcher.main("recalculate")
 
 
 def test_candidate_checks_backend_code_and_alembic_path(
@@ -282,7 +272,7 @@ def test_candidate_checks_backend_code_and_alembic_path(
     (tmp_path / "candidate.json").write_text(candidate.model_dump_json())
     (tmp_path / "previous-schema").write_text("001")
     (tmp_path / "previous-calculation").write_text("v1")
-    monkeypatch.setattr(launcher, "required_indicators", Mock(return_value=()))
+    monkeypatch.setattr(launcher, "check_contract", Mock())
     scripts = MagicMock()
     scripts.get_current_head.return_value = "002"
     monkeypatch.setattr(launcher.ScriptDirectory, "from_config", lambda _: scripts)

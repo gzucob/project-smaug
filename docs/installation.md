@@ -63,8 +63,13 @@ disponíveis até a publicação dos novos resultados. Acompanhe pelo terminal c
 Na primeira instalação, o Smaug procura a versão estável compatível mais recente.
 Se a consulta estiver indisponível, usa a versão local validada. Depois, execute
 o script de atualização do seu sistema e confirme a versão no terminal.
-Quando há mudanças na base, o Smaug cria uma cópia temporária, aplica as migrações
-em sequência e recalcula os indicadores afetados. Se houver interrupção, repita
-o comando de atualização e mantenha os volumes para permitir a recuperação.
+Quando há mudanças na base, o Smaug cria uma cópia temporária e aplica as migrações
+em sequência. Se houver interrupção, repita o comando de atualização e mantenha os
+volumes para permitir a recuperação.
+
+Algumas versões mudam a forma de cálculo. Nesse caso, o Smaug abre normalmente com
+os resultados anteriores e recalcula tudo em segundo plano, com os dados locais. O
+progresso aparece na página inicial. Se o recálculo for interrompido, ele recomeça
+na próxima sincronização.
 
 <!-- END SMAUG SETUP GUIDE -->

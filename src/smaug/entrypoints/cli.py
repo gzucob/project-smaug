@@ -2633,7 +2633,12 @@ async def _run_price_check(
                 if "SMAUG_INITIAL_RETRY_SECONDS" in os.environ
                 else None,
             )
-            return await check.execute(force=force or (fundamentals and pending()))
+            # A new calculation contract must not wait for the next interval.
+            return await check.execute(
+                force=force
+                or (fundamentals and pending())
+                or bool(await repository.outdated_tickers())
+            )
     finally:
         await engine.dispose()
 
@@ -2677,6 +2682,7 @@ async def _refresh_mirrored_prices(
         database["raw_ingestions"], database["financial_disclosure_status"]
     )
     checkpoints = SqlRefreshCheckpoint(create_session_factory(engine))
+    analyses = SqlAlchemyAnalysisRepository(create_session_factory(engine))
     progress = RefreshProgress(status)
     rebuilt_issuers: frozenset[str] = frozenset()
 
@@ -2688,6 +2694,7 @@ async def _refresh_mirrored_prices(
             scope,
             issuers=scope.issuers | rebuilt_issuers,
             ingestion_errors=await inventory.issuer_errors(),
+            outdated_tickers=await analyses.outdated_tickers(),
         )
 
     async def sync_prices() -> int:
@@ -2789,7 +2796,11 @@ async def _publish_refresh(
     *,
     section_database: AsyncDatabase[dict[str, Any]] | None = None,
 ) -> int:
-    if current == previous and not scope.ingestion_errors:
+    if (
+        current == previous
+        and not scope.ingestion_errors
+        and not scope.outdated_tickers
+    ):
         latest_status = await status.read()
         await status.save(
             replace(
@@ -2813,7 +2824,9 @@ async def _publish_refresh(
             )
             checkpoints = SqlRefreshCheckpoint(sessions)
             await checkpoints.defer_ui_revision()
-            scope = replace(scope, retry_tickers=previous.retry_tickers)
+            scope = replace(
+                scope, retry_tickers=previous.retry_tickers | scope.outdated_tickers
+            )
             published = False
             if (
                 scope.issuers
@@ -3234,7 +3247,9 @@ async def _run_analyze(
         if refresh_prices:
             existing = await SqlAlchemyAnalysisRepository(session_factory).all_latest()
             refresh_issuers = {a.ticker: a.cd_cvm for a in existing if a.cd_cvm}
-            tickers = tuple(sorted(a.ticker for a in existing))
+            # Tickers with closed years only have no live analysis to refresh.
+            outdated = refresh_scope.outdated_tickers if refresh_scope else frozenset()
+            tickers = tuple(sorted({a.ticker for a in existing} | outdated))
             registry = MongoCompanyRegistry(inputs, year=settings.cvm_fca_year)
             _configure_placeholder_recovery(registry, inputs, listings, archive=archive)
             identities = await registry.resolve_all(tickers)

@@ -13,6 +13,8 @@ from pathlib import Path
 
 from scripts.installer.release_snapshot import ROOT, sha256, snapshot_contract
 
+from smaug.analysis.infrastructure.software_recalculation import TRANSITIONS
+
 ASSETS = ROOT / "scripts" / "compose-release"
 PIN = re.compile(r"^[a-z0-9./:_-]+@sha256:[a-f0-9]{64}$")
 TABLES = ("analysis_outcomes", "price_histories", "ticker_analysis", "ticker_sections")
@@ -171,6 +173,12 @@ def build_package(
             "schema": schema,
             "images": images,
             "snapshot": contract,
+            # Existing installations accept a new calculation contract only from
+            # a release that declares its transitions.
+            "software": {
+                **contract,
+                "transitions": [step.model_dump() for step in TRANSITIONS],
+            },
             "files": files,
         }
         manifest = stage / "release-manifest.json"

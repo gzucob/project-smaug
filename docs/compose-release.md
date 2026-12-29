@@ -125,6 +125,14 @@ After recovery, run update again to request a new attempt. If recovery fails,
 retain the installation volume and its backup, correct the reported problem and
 retry. Never run `down -v`. Do not start services manually during recovery.
 
+An upgrade never waits for a recalculation. When the target changes the
+calculation contract, the background synchronization starts right after the
+upgrade and recalculates every ticker saved under another contract: indicators,
+dividends and shareholder compositions. It uses the local mirror and publishes
+the results together at the end, so an interruption keeps the previous results
+and starts over. A failed ticker keeps its previous result and is retried. With
+`AUTO_PRICE_REFRESH=false`, run `cli sync-updates` to recalculate.
+
 After an upgrade use `-f app/.smaug/active.yaml` with `--project-name smaug-compose`
 for Compose commands such as the refresh observer above. The original
 `compose.yaml` remains the bootstrap for the scripts. Start the MCP service

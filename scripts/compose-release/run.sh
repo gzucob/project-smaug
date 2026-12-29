@@ -71,7 +71,7 @@ runtime_action() {
     stop) runtime_compose stop "$@" ;;
     start) runtime_compose up -d --wait "$@" ;;
     migrate) runtime_compose run --rm --no-deps -T migrate ;;
-    check|recalculate) runtime_compose run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade "$action" ;;
+    check) runtime_compose run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade "$action" ;;
     probe)
       runtime_compose run --rm --no-deps -T cli check-installation &&
       runtime_compose exec -T api python -m smaug.entrypoints.runtime_upgrade probe ;;

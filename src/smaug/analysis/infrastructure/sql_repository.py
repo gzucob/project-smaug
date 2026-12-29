@@ -48,6 +48,7 @@ from smaug.analysis.domain.financials import (
 )
 from smaug.analysis.domain.governance import Governance
 from smaug.analysis.domain.indicators import (
+    CALCULATION_CONTRACT_VERSION,
     RETIRED_SECTOR_INDICATORS,
     Indicators,
     NullReason,
@@ -1498,6 +1499,28 @@ class SqlAlchemyAnalysisRepository:
         async with self._session_factory() as session:
             rows = (await session.execute(stmt)).scalars().all()
         return [_to_entity(row) for row in rows]
+
+    async def outdated_tickers(self) -> frozenset[str]:
+        """Find tickers whose current analysis used another calculation contract."""
+        current = (
+            select(
+                TickerAnalysisRow.ticker,
+                TickerAnalysisRow.calculation_contract_version.label("version"),
+            )
+            .distinct(TickerAnalysisRow.ticker)
+            .where(TickerAnalysisRow.view.in_((VIEW_TTM, VIEW_CLOSED_YEAR)))
+            .order_by(
+                TickerAnalysisRow.ticker,
+                (TickerAnalysisRow.view == VIEW_TTM).desc(),
+                TickerAnalysisRow.reference_date.desc(),
+            )
+            .subquery()
+        )
+        stmt = select(current.c.ticker).where(
+            current.c.version != CALCULATION_CONTRACT_VERSION
+        )
+        async with self._session_factory() as session:
+            return frozenset(await session.scalars(stmt))
 
     async def has_analysis(self) -> bool:
         query = select(TickerAnalysisRow.id).where(

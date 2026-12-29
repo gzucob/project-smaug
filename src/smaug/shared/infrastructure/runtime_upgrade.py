@@ -219,15 +219,6 @@ class Upgrade:
                     raise
                 print("Offline. Using validated local software.", file=sys.stderr)
         previous = self.active.metadata.software.calculation_contract
-        affected = candidate.metadata.software.affected(previous)
-        if affected:
-            self.host("active", "databases")
-            self.owners()
-            if not self.pg.mirror_ready():
-                print("Waiting for the initial data sync.", file=sys.stderr)
-                if not first_use:
-                    return
-                candidate = self.active
         if candidate != self.active and update and confirm is not None:
             if not confirm(candidate.metadata.version):
                 print("Update cancelled.", file=sys.stderr)
@@ -261,7 +252,7 @@ class Upgrade:
             self.persist(pending)
             try:
                 self.host("active", "stop")
-                if old != new or affected:
+                if old != new:
                     pending.phase = "backing_up"
                     self.persist(pending)
                     pending.backup_digest = self.pg.backup(old)
@@ -272,8 +263,6 @@ class Upgrade:
                 if old != new:
                     self.host("candidate", "migrate")
                 self.pg.require_schema(new)
-                if affected:
-                    self.host("candidate", "recalculate")
                 pending.phase = "verifying"
                 self.persist(pending)
                 self.start("trial")

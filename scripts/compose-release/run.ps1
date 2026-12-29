@@ -69,7 +69,6 @@ function Invoke-RuntimeAction($Name, $Step) {
         'stop' { Invoke-Docker @base stop @services }
         'start' { Invoke-Docker @base up -d --wait @services }
         'migrate' { Invoke-Docker @base run --rm --no-deps -T migrate }
-        'recalculate' { Invoke-Docker @base run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade recalculate }
         'check' { Invoke-Docker @base run --rm --no-deps -T --entrypoint python prepare -m smaug.entrypoints.runtime_upgrade check }
         'probe' {
             Invoke-Docker @base run --rm --no-deps -T cli check-installation

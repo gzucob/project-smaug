@@ -17,7 +17,10 @@ from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from smaug.analysis.domain.entities import TickerAnalysis
-from smaug.analysis.domain.indicators import Indicators
+from smaug.analysis.domain.indicators import (
+    CALCULATION_CONTRACT_VERSION,
+    Indicators,
+)
 from smaug.analysis.infrastructure.mongo_incremental import MongoRefreshInputs
 from smaug.analysis.infrastructure.sql_incremental import SqlRefreshCheckpoint
 from smaug.analysis.infrastructure.sql_price_refresh import SqlPriceRefreshRepository
@@ -97,6 +100,7 @@ async def test_backfill_and_validation_only_refresh_publish_without_api_writes(
                     computed_at=datetime(2026, 4, 30, tzinfo=UTC),
                     indicators=Indicators(),
                     cd_cvm="9512",
+                    calculation_contract_version=CALCULATION_CONTRACT_VERSION,
                     share_class_mappings=(
                         ShareClassMapping(
                             "9512:PN",
