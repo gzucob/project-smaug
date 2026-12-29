@@ -27,6 +27,10 @@ from smaug.ingestion.infrastructure.models import (
 )
 from smaug.shared.artifacts import SourceArtifact
 
+# CVM publishes text fields longer than the csv default of 128 KiB: the 2022 FRE has
+# one of 211 thousand characters. The largest value a C long holds on Windows.
+csv.field_size_limit(2**31 - 1)
+
 _CVM = re.compile(r"(fca|fre|dfp|itr)_cia_aberta(?:_.*)?_(\d{4})\.csv", re.I)
 _B3 = re.compile(r"COTAHIST[._]A(\d{4})(?:\.TXT)?", re.I)
 _QUOTE_CODE = re.compile(r"[A-Z0-9]{4,12}")

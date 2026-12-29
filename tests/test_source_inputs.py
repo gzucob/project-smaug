@@ -1,5 +1,6 @@
 """Raw input admission, resumability and price/identity source parity."""
 
+import hashlib
 import io
 import os
 import zipfile
@@ -16,6 +17,7 @@ from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 from smaug.analysis.infrastructure.b3_prices import _reduce
 from smaug.analysis.infrastructure.mongo_incremental import MongoRefreshInputs
+from smaug.entrypoints import cli
 from smaug.ingestion.application.source_inputs import (
     MirrorSourceInputs,
     SyncCotahistUseCase,
@@ -29,6 +31,7 @@ from smaug.ingestion.infrastructure.source_inputs import (
     LocalSourceInputReader,
     MongoSourceInputRepository,
 )
+from smaug.shared.artifacts import SourceArtifact
 from smaug.shared.source_inputs import SYNC_RUN_PREFIX, MongoSourceInputs
 
 
@@ -638,3 +641,44 @@ async def test_mongo_admission_bulk_resume_indexes_and_source_versions(
     finally:
         await client.drop_database(database.name)
         await client.close()
+
+
+async def test_a_cvm_field_beyond_the_csv_default_limit_is_preserved(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "fre_cia_aberta_2022.zip"
+    text = "x" * 210_988
+    make_archive(
+        path,
+        {"fre_cia_aberta_relacao_familiar_2022.csv": f"CNPJ;Cargo\n1;{text}\n"},
+    )
+    reader = LocalSourceInputReader(path)
+    await reader.inspect()
+
+    assert [row.fields["Cargo"] for row in reader.rows()] == [text]
+
+
+@pytest.mark.parametrize(
+    ("dataset", "copied"), [("FCA", 1), ("FRE", 0), ("DFP", 0), ("ITR", 0)]
+)
+async def test_ingestion_copies_only_the_identity_archive(
+    tmp_path: Path, dataset: str, copied: int
+) -> None:
+    name = f"{dataset.lower()}_cia_aberta_2022"
+    path = tmp_path / f"{name}.zip"
+    make_archive(path, {f"{name}.csv": "CNPJ_Companhia\n1\n"})
+    sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+    repository = MemoryInputs()
+
+    await cli._mirror_identity_archive(
+        MirrorSourceInputs(repository),
+        SourceArtifact(
+            f"sha256:{sha256}",
+            sha256,
+            path.stat().st_size,
+            path,
+            f"https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/{dataset}/DADOS/{name}.zip",
+        ),
+    )
+
+    assert len(repository.archives) == copied
