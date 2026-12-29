@@ -20,15 +20,21 @@ from uuid import uuid4
 import httpx
 import pytest
 from beanie import init_beanie
+from bson import ObjectId
 from pymongo import AsyncMongoClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from smaug.analysis.domain.entities import TickerAnalysis
 from smaug.analysis.domain.incremental import RefreshScope
 from smaug.analysis.domain.outcomes import AnalysisStatus, NoAnalysisReason
+from smaug.analysis.domain.price_refresh import PriceRefreshStatus
 from smaug.analysis.infrastructure.b3_prices import CotahistArchive, _reduce
+from smaug.analysis.infrastructure.mongo_incremental import MongoRefreshInputs
 from smaug.analysis.infrastructure.mongo_prices import MongoCotahistArchive
 from smaug.analysis.infrastructure.quote_series import B3BaseChanges, B3PriceProvider
+from smaug.analysis.infrastructure.sql_incremental import SqlRefreshCheckpoint
+from smaug.analysis.infrastructure.sql_price_refresh import SqlPriceRefreshRepository
+from smaug.analysis.infrastructure.sql_ticker_sections import shareholder_positions
 from smaug.entrypoints import cli
 from smaug.ingestion.application.source_inputs import MirrorSourceInputs
 from smaug.ingestion.infrastructure.models import (
@@ -46,9 +52,11 @@ from smaug.portfolio.infrastructure.mongo_registry import (
     MongoSecurityHistory,
 )
 from smaug.shared.config import Settings
-from smaug.shared.errors import SourceMalformedError, SourceNotFoundError
+from smaug.shared.errors import SourceError, SourceMalformedError, SourceNotFoundError
 from smaug.shared.source_inputs import MongoSourceInputs
+from smaug.shared.ui_revision import UiRevisionReader
 from tests.fakes import RecordingAnalysisRepository, SourceInputCollection
+from tests.test_mongo_shareholding import _filing
 
 
 class FrozenSources:
@@ -826,6 +834,92 @@ async def test_composed_offline_analysis_persists_and_reads_real_databases(
                 else [await persisted.latest(analysis.ticker)]
             )
             assert analysis in rows
+
+        # An older release stored another contract and repeated shareholders.
+        filing = {
+            **_filing(10),
+            "run_id": "fixture",
+            "fetched_at": datetime(2016, 1, 1, tzinfo=UTC),
+        }
+        await db["raw_ingestions"].insert_many(
+            [filing, {**filing, "_id": ObjectId(), "request": {"source_row": 11}}]
+        )
+        monkeypatch.setattr(
+            cli, "SqlAlchemyAnalysisRepository", SqlAlchemyAnalysisRepository
+        )
+        monkeypatch.setattr(cli, "_run_sync_cotahist", AsyncMock(return_value=0))
+        assert await cli._run_publish_sections() > 0
+        shareholders = shareholder_positions(sessions)
+        expected_holders = await shareholders.get("PETR4")
+        assert expected_holders is not None
+        assert expected_holders.snapshot is not None
+        assert len(expected_holders.snapshot.positions) == 1
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("INSERT INTO ui_data_revision (id, generation) VALUES (1, 1)")
+            )
+            await conn.execute(
+                text("UPDATE ticker_analysis SET calculation_contract_version = 'old'")
+            )
+            # This ticker keeps closed years only.
+            await conn.execute(
+                text(
+                    "DELETE FROM ticker_analysis "
+                    "WHERE ticker = 'PETR3' AND view = 'ttm_live'"
+                )
+            )
+            await conn.execute(
+                text("""
+                    UPDATE ticker_sections SET payload = jsonb_set(
+                        payload, '{snapshot,positions}',
+                        payload #> '{snapshot,positions}'
+                            || (payload #> '{snapshot,positions}'))
+                    WHERE section = 'shareholders' AND ticker = 'PETR4'
+                """)
+            )
+        repeated = await shareholders.get("PETR4")
+        assert repeated is not None
+        assert repeated.snapshot is not None
+        assert len(repeated.snapshot.positions) == 2
+        await SqlRefreshCheckpoint(sessions).save(
+            await MongoRefreshInputs(db).checkpoint()
+        )
+        status = SqlPriceRefreshRepository(sessions)
+        outdated = frozenset({"PETR3", "PETR4"})
+        assert await persisted.outdated_tickers() == outdated
+
+        # An interruption publishes nothing.
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(
+                cli, "_publish_sections", AsyncMock(side_effect=OSError("stopped"))
+            )
+            with pytest.raises(OSError, match="stopped"):
+                await cli._refresh_mirrored_prices(engine, status)
+        assert await persisted.outdated_tickers() == outdated
+        assert await shareholders.get("PETR4") == repeated
+
+        # A failed ticker keeps its previous result and stays pending.
+        with monkeypatch.context() as failed:
+            failed.setattr(
+                cli.BuildPriceHistoryUseCase,
+                "execute",
+                AsyncMock(side_effect=SourceError("unreadable")),
+            )
+            assert await cli._refresh_mirrored_prices(engine, status) == 0
+        assert await persisted.outdated_tickers() == outdated
+        assert {i.ticker for i in (await status.read()).issues} == outdated
+
+        await status.save(PriceRefreshStatus())
+        assert await cli._refresh_mirrored_prices(engine, status) == 0
+        assert (await status.read()).issues == ()
+        assert (await status.read()).updated_count == 2
+        assert await persisted.outdated_tickers() == frozenset()
+        assert await shareholders.get("PETR4") == expected_holders
+
+        revision = await UiRevisionReader(sessions).latest()
+        assert await cli._refresh_mirrored_prices(engine, status) == 0
+        assert (await status.read()).updated_count == 0
+        assert await UiRevisionReader(sessions).latest() == revision
     finally:
         await client.drop_database(db.name)
         await client.close()

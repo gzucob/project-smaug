@@ -33,7 +33,12 @@ SIMPLIFIED_INDICATORS_V1 = "simplified_indicators_v1"
 CASH_FLOW_INDICATORS_V1 = "cash_flow_indicators_v1"
 GENERAL_INDICATORS_V1 = "general_indicators_v1"
 SECURITY_GOVERNANCE_V1 = "security_governance_v1"
+# Change the version whenever stored results must be recalculated: a formula
+# change, a new indicator, or a reader fix that leaves wrong values, dividends or
+# shareholder compositions in existing installations. Append the replaced version
+# to the previous ones, so installations using it still receive the release.
 CALCULATION_CONTRACT_VERSION = "last_traded_price_v1"
+PREVIOUS_CALCULATION_CONTRACTS: tuple[str, ...] = ()
 # Compatibility filters for historical JSON; these are no longer indicators.
 RETIRED_SECTOR_INDICATORS = frozenset(
     {

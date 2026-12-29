@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -25,7 +26,11 @@ from smaug.analysis.application.refresh_prices import (
 from smaug.analysis.domain.entities import TickerAnalysis
 from smaug.analysis.domain.financials import MarketData
 from smaug.analysis.domain.incremental import RefreshCheckpoint, RefreshScope
-from smaug.analysis.domain.indicators import CALCULATION_CONTRACT_VERSION, Indicators
+from smaug.analysis.domain.indicators import (
+    CALCULATION_CONTRACT_VERSION,
+    Indicators,
+    NullReason,
+)
 from smaug.analysis.domain.outcomes import (
     AnalysisRun,
     AnalysisStatus,
@@ -167,6 +172,11 @@ async def test_initial_mirror_uses_paired_baseline_or_publishes_rebuilt_filings(
     monkeypatch.setattr(
         cli.MongoDisclosureInventory,
         "issuer_errors",
+        AsyncMock(return_value=frozenset()),
+    )
+    monkeypatch.setattr(
+        cli.SqlAlchemyAnalysisRepository,
+        "outdated_tickers",
         AsyncMock(return_value=frozenset()),
     )
     monkeypatch.setattr(
@@ -677,6 +687,21 @@ async def test_rejected_record_keeps_issuer_values_while_other_securities_publis
     )
 
 
+async def test_closed_years_without_a_live_analysis_or_quote_are_recalculated() -> None:
+    histories = MemoryHistory()
+    builder = BuildPriceHistoryUseCase(HistorySource(), Shares(), histories)
+    prices = AsyncMock()
+    prices.get.return_value = MarketData(price_null_reason=NullReason.MISSING_PRICE)
+    analyses = AsyncMock()
+    analyses.latest.return_value = None
+    analyzer = AsyncMock()
+    analyzer.execute.return_value.failed = ()
+    analyzer.execute.return_value.analyses = (SimpleNamespace(ticker="NEW3"),)
+    refresher = RefreshPricesUseCase(builder, histories, analyses, prices, analyzer)
+    assert await refresher.execute(("NEW3",), forced=frozenset({"NEW3"})) == 0
+    analyzer.execute.assert_awaited_once_with(["NEW3"])
+
+
 async def test_unresolved_quote_does_not_replace_history_or_run_analysis() -> None:
     histories = MemoryHistory()
     builder = BuildPriceHistoryUseCase(HistorySource(), Shares(), histories)
@@ -920,6 +945,11 @@ async def test_initial_sync_retries_after_baseline_is_saved(
         AsyncMock(return_value=frozenset()),
     )
     monkeypatch.setattr(
+        cli.SqlAlchemyAnalysisRepository,
+        "outdated_tickers",
+        AsyncMock(return_value=frozenset()),
+    )
+    monkeypatch.setattr(
         MongoRefreshInputs, "checkpoint", AsyncMock(return_value=baseline)
     )
     monkeypatch.setattr(
@@ -1096,12 +1126,14 @@ async def test_scheduled_initial_retry_runs_before_periodic_interval(
     monkeypatch.setattr(
         cli.SqlAlchemyAnalysisRepository, "has_analysis", AsyncMock(return_value=True)
     )
+    outdated = AsyncMock(return_value=frozenset())
+    monkeypatch.setattr(cli.SqlAlchemyAnalysisRepository, "outdated_tickers", outdated)
     monkeypatch.setattr(
         cli.UiRevisionReader, "latest", AsyncMock(return_value="revision")
     )
     repository = MemoryStatus()
     monkeypatch.setattr(cli, "SqlPriceRefreshRepository", lambda _: repository)
-    run = AsyncMock(side_effect=[1, 0])
+    run = AsyncMock(side_effect=[1, 0, 0])
     monkeypatch.setattr(cli, "_refresh_with_source_lock", run)
     assert await cli._run_price_check(fundamentals=True) == 1
     first = repository.status
@@ -1110,3 +1142,11 @@ async def test_scheduled_initial_retry_runs_before_periodic_interval(
     assert await cli._run_price_check(fundamentals=True) == 0
     assert run.await_count == 2
     assert repository.status.retry_at is None
+
+    # Only a new calculation contract runs again before the interval.
+    (tmp_path / INITIAL_SYNC_FILE).unlink()
+    assert await cli._run_price_check(fundamentals=True) == 0
+    assert run.await_count == 2
+    outdated.return_value = frozenset({"PETR4"})
+    assert await cli._run_price_check(fundamentals=True) == 0
+    assert run.await_count == 3
