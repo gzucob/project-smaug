@@ -68,6 +68,7 @@ def _doc(
     version: int = 1,
     approved: str | None = "2023-04-27",
     share_class_counts: Sequence[dict[str, object]] = (),
+    capital_type: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "reference_date": f"{year}-12-31",
@@ -82,6 +83,8 @@ def _doc(
     # was not stored at all — the append-only mirror still holds those.
     if approved is not None:
         payload["approval_date"] = approved
+    if capital_type is not None:
+        payload["capital_type"] = capital_type
     return {
         "ticker": ticker,
         "source": "cvm",
@@ -1013,3 +1016,122 @@ async def test_existing_fre_partial_treasury_keeps_its_selected_count() -> None:
     provenance = await reader.capital_provenance("TEST3", 2026)
     assert provenance is not None
     assert provenance.status == "resolved"
+
+
+def _statement(
+    reference_date: str, common: int, preferred: int = 0, *, treasury: int = 0
+) -> dict[str, Any]:
+    """A complete statement composition with both class lines filed."""
+    row = _composition("TEST3", reference_date, common + preferred, common=treasury)
+    row["payload"].update(common_shares=common, preferred_shares=preferred)
+    return row
+
+
+async def test_a_buyback_after_the_statement_does_not_restore_an_old_count() -> None:
+    # MBRF3 stopped filing paid-in capital in 2023. Its 2026 issued row (Nov) sits
+    # 1.2% under the September statement, whose count and treasury share one date;
+    # the 2022 paid-in count is half of either.
+    reader = MongoSharesReader(
+        FakeCollection(
+            [
+                _doc("TEST3", 2022, 691_369_913, capital_type="Capital Integralizado"),
+                _doc("TEST3", 2026, 1_363_620_233, capital_type="Capital Emitido"),
+                _statement("2026-09-30", 1_380_439_543, treasury=11_072_690),
+            ]
+        )
+    )
+
+    assert await reader.outstanding("TEST3", 2026) == Decimal(1_369_366_853)
+    provenance = await reader.capital_provenance("TEST3", 2026)
+    assert provenance is not None
+    assert (provenance.source, provenance.filed_year) == ("cvm_dfp", 2026)
+    assert provenance.status == "resolved"
+    assert "cvm_fre.scale_witness=Capital Emitido:1363620233" in provenance.evidence
+
+
+async def test_a_confirmed_subscribed_row_keeps_its_exact_class_counts() -> None:
+    # AHEB3 files only subscribed capital, and its statement in thousands: the FRE
+    # row is the one that carries exact counts and the PNA/PNB split.
+    reader = MongoSharesReader(
+        FakeCollection(
+            [
+                _doc("TEST3", 2022, 5_178_719, capital_type="Capital Integralizado"),
+                _doc(
+                    "TEST3",
+                    2026,
+                    8_543_894,
+                    common=8_407_877,
+                    preferred=136_017,
+                    capital_type="Capital Subscrito",
+                    share_class_counts=(
+                        {"share_class": "Preferencial Classe A", "shares": 45_022},
+                        {"share_class": "Preferencial Classe B", "shares": 90_995},
+                    ),
+                ),
+                _statement("2026-09-30", 8_407, 135),
+            ]
+        )
+    )
+
+    counts = await reader.counts("TEST3", 2026)
+    assert counts is not None
+    assert counts.total == Decimal(8_543_894)
+    assert (counts.preferred_a, counts.preferred_b) == (45_022, 90_995)
+    provenance = await reader.capital_provenance("TEST3", 2026)
+    assert provenance is not None
+    assert provenance.source == "cvm_fre"
+    assert "cvm_fre.capital_type=Capital Subscrito" in provenance.evidence
+
+
+async def test_paid_in_capital_outranks_the_other_rows_of_its_filing() -> None:
+    reader = MongoSharesReader(
+        FakeCollection(
+            [
+                _doc("TEST3", 2026, 900, capital_type="Capital Integralizado"),
+                _doc("TEST3", 2026, 1_000, capital_type="Capital Emitido"),
+                _statement("2026-09-30", 1_000),
+            ]
+        )
+    )
+
+    assert await reader.outstanding("TEST3", 2026) == Decimal(900)
+
+
+async def test_the_statement_picks_among_unpaid_rows_of_several_dates() -> None:
+    # QVQP3's 2022 FRE leads with a 2023 capital increase the 2022 statement
+    # predates; the row the statement files is the year's capital.
+    reader = MongoSharesReader(
+        FakeCollection(
+            [
+                _doc(
+                    "TEST3",
+                    2022,
+                    4_234_183_918,
+                    approved="2023-04-28",
+                    capital_type="Capital Subscrito",
+                ),
+                _doc(
+                    "TEST3",
+                    2022,
+                    1_377_041_061,
+                    approved="2022-04-29",
+                    capital_type="Capital Subscrito",
+                ),
+                _statement("2022-12-31", 1_377_041_061),
+            ]
+        )
+    )
+
+    assert await reader.outstanding("TEST3", 2022) == Decimal(1_377_041_061)
+
+
+async def test_unpaid_capital_is_refused_without_a_statement_on_its_base() -> None:
+    # KEPL3's 2022 FRE counts the shares after a 2:1 split its statement predates.
+    paid_in = _doc("TEST3", 2021, 89_000_000, capital_type="Capital Integralizado")
+    issued = _doc("TEST3", 2022, 179_720_130, capital_type="Capital Emitido")
+    for statements in ([], [_statement("2022-12-31", 89_860)]):
+        reader = MongoSharesReader(FakeCollection([paid_in, issued, *statements]))
+        assert await reader.outstanding("TEST3", 2022) == Decimal(89_000_000)
+        provenance = await reader.capital_provenance("TEST3", 2022)
+        assert provenance is not None
+        assert provenance.filed_year == 2021

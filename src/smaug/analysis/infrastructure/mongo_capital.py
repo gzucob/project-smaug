@@ -45,6 +45,8 @@ from smaug.analysis.domain.capital import (
     proven_outstanding_counts,
     restatement_factors,
     restatement_timeline,
+    same_base_scale,
+    statement_matches,
     statement_share_scale,
 )
 from smaug.analysis.domain.financials import (
@@ -68,6 +70,10 @@ CAPITAL_MODULE = "CAPITAL"
 TREASURY_MODULE = "CAPITAL_DFP"
 CAPITAL_EVENT_MODULE = "CAPITAL_EVENT"
 CAPITAL_EVENT_B3_MODULE = "CAPITAL_EVENT_B3"
+
+_PAID_IN_CAPITAL = "Capital Integralizado"
+# What stands in when a filing carries no paid-in row, in order of preference.
+_FALLBACK_CAPITAL = ("Capital Emitido", "Capital Subscrito")
 
 
 class RawCollection(Protocol):
@@ -304,6 +310,80 @@ class _StatementCapital:
     scale: Decimal | None
     status: str
     anchors: tuple[str, ...] = ()
+    payload: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _FiledCapital:
+    """The capital selected for one FRE year and the filing it was read from."""
+
+    counts: ShareCounts
+    source: str = "cvm_fre"
+    evidence: tuple[str, ...] = ("cvm_fre.issued",)
+
+
+def _fre_counts(payload: Mapping[str, Any]) -> ShareCounts | None:
+    """The class counts of one FRE capital row, or ``None`` when it counts none."""
+    common = _positive(payload.get("common_shares"))
+    preferred = _positive(payload.get("preferred_shares"))
+    total = _positive(payload.get("total_shares")) or _sum(common, preferred)
+    if total is None:
+        return None
+    preferred_a, preferred_b, preferred_other = _preferred_subclass_counts(
+        payload, preferred
+    )
+    return ShareCounts(
+        common=common,
+        preferred=preferred,
+        total=total,
+        preferred_a=preferred_a,
+        preferred_b=preferred_b,
+        preferred_other=preferred_other,
+    )
+
+
+def _fallback_capital(
+    rows: Sequence[Mapping[str, Any]], statement: _StatementCapital | None
+) -> _FiledCapital | None:
+    """The capital of a filing without a paid-in row, vouched for by the statement.
+
+    Issued and subscribed capital may count shares that were never paid in, so a row
+    stands only when the year's own statement files the same total. When the two
+    were filed on different dates and a buyback separates them, the statement's
+    count is the one served: its treasury balance is of the same date.
+    """
+    if statement is None or statement.payload is None:
+        return None
+    filed_total = _positive(statement.payload.get("total_shares"))
+    candidates = [
+        (kind, counts)
+        for kind in _FALLBACK_CAPITAL
+        for row in sorted(rows, key=_rank, reverse=True)
+        if row.get("capital_type") == kind and (counts := _fre_counts(row)) is not None
+    ]
+    for kind, counts in candidates:
+        assert counts.total is not None
+        if statement_matches(counts.total, filed_total):
+            return _FiledCapital(
+                counts, evidence=("cvm_fre.issued", f"cvm_fre.capital_type={kind}")
+            )
+    for kind, counts in candidates:
+        assert counts.total is not None
+        scale = same_base_scale(counts.total, filed_total)
+        issued = _statement_issued(statement.payload, scale)
+        if issued is not None:
+            return _FiledCapital(
+                issued,
+                source="cvm_dfp",
+                evidence=(
+                    "cvm_dfp.issued",
+                    f"reference_date={statement.reference_date.isoformat()}",
+                    f"version={statement.version}",
+                    f"share_scale={scale}",
+                    f"cvm_fre.scale_witness={kind}:{counts.total}",
+                ),
+            )
+    return None
 
 
 def _statement_composition(payload: Mapping[str, Any]) -> CapitalComposition:
@@ -374,7 +454,7 @@ class MongoSharesReader:
         self._unit_composition = unit_composition_resolver
         self._is_unit = unit_resolver
         self._statement_cache = AsyncReadCache[str, dict[int, _StatementCapital]]()
-        self._fre_cache = AsyncReadCache[str, dict[int, ShareCounts]]()
+        self._fre_cache = AsyncReadCache[str, dict[int, _FiledCapital]]()
         self._composition_cache = AsyncReadCache[str, dict[int, CapitalComposition]]()
         self._action_cache = AsyncReadCache[str, tuple[CorporateAction, ...]]()
         self._exchange_cache = AsyncReadCache[str, _ExchangeEventReading]()
@@ -454,11 +534,12 @@ class MongoSharesReader:
             )
         issued = by_year[served]
         statement = None
-        if not await self._fre_by_year(ticker):
+        filed = (await self._filed_capital(ticker)).get(served)
+        if filed is None:
             statement = (await self._statement_capital(ticker)).get(served)
-        source = "cvm_fre" if statement is None else "cvm_dfp"
+        source = "cvm_dfp" if filed is None else filed.source
         source_evidence = (
-            ("cvm_fre.issued",)
+            (filed.evidence if filed is not None else ("cvm_fre.issued",))
             if statement is None
             else (
                 "cvm_dfp.issued",
@@ -834,9 +915,17 @@ class MongoSharesReader:
         }
 
     async def _fre_by_year(self, ticker: str) -> dict[int, ShareCounts]:
-        return await self._fre_cache.get(ticker, lambda: self._read_fre_by_year(ticker))
+        return {
+            year: filed.counts
+            for year, filed in (await self._filed_capital(ticker)).items()
+        }
 
-    async def _read_fre_by_year(self, ticker: str) -> dict[int, ShareCounts]:
+    async def _filed_capital(self, ticker: str) -> dict[int, _FiledCapital]:
+        return await self._fre_cache.get(
+            ticker, lambda: self._read_filed_capital(ticker)
+        )
+
+    async def _read_filed_capital(self, ticker: str) -> dict[int, _FiledCapital]:
         """The capital composition that supersedes the rest, per year.
 
         Two filed facts order the candidates, in this order:
@@ -854,12 +943,18 @@ class MongoSharesReader:
         ``fetched_at`` only breaks a tie between two copies of the same row. An
         undated row (mirrored before #86) sorts below every dated one, so a stale
         copy in the append-only mirror can never win.
+
+        A company can stop filing its paid-in capital: Marfrig's FREs since 2023
+        carry only the issued row, and serving its 2022 count instead priced MBRF3
+        at half its size. When the newest amendment has no paid-in row, its other
+        rows are read by ``_fallback_capital``.
         """
         cursor = self._collection.find(
             mirror_filter(ticker, self._registrant, module=CAPITAL_MODULE)
         ).sort("fetched_at", 1)
-        by_year: dict[int, ShareCounts] = {}
+        by_year: dict[int, _FiledCapital] = {}
         best: dict[int, tuple[int, str]] = {}
+        fallback: dict[int, list[Mapping[str, Any]]] = {}
         async for document in cursor:
             payload = document.get("payload")
             if not isinstance(payload, Mapping):
@@ -868,25 +963,34 @@ class MongoSharesReader:
             if year is None:
                 continue
             rank = _rank(payload)
+            # Rows mirrored without a type predate the field and are all paid-in.
+            if payload.get("capital_type", _PAID_IN_CAPITAL) != _PAID_IN_CAPITAL:
+                fallback.setdefault(year, []).append(payload)
+                continue
             if year in best and rank < best[year]:
                 continue
-            common = _positive(payload.get("common_shares"))
-            preferred = _positive(payload.get("preferred_shares"))
-            total = _positive(payload.get("total_shares")) or _sum(common, preferred)
-            if total is None:
+            counts = _fre_counts(payload)
+            if counts is None:
                 continue
-            preferred_a, preferred_b, preferred_other = _preferred_subclass_counts(
-                payload, preferred
-            )
             best[year] = rank
-            by_year[year] = ShareCounts(
-                common=common,
-                preferred=preferred,
-                total=total,
-                preferred_a=preferred_a,
-                preferred_b=preferred_b,
-                preferred_other=preferred_other,
+            by_year[year] = _FiledCapital(counts)
+        for year, rows in fallback.items():
+            newest = max(_rank(row)[0] for row in rows)
+            if year in best and best[year][0] >= newest:
+                continue
+            selected = _fallback_capital(
+                [row for row in rows if _rank(row)[0] == newest],
+                (await self._statement_capital(ticker)).get(year),
             )
+            if selected is None:
+                logger.warning(
+                    "%s filed no paid-in capital in %d and no statement confirms "
+                    "the issued or subscribed count",
+                    ticker,
+                    year,
+                )
+                continue
+            by_year[year] = selected
         return by_year
 
     async def _statement_capital(self, ticker: str) -> dict[int, _StatementCapital]:
@@ -963,7 +1067,14 @@ class MongoSharesReader:
                 else "resolved"
             )
             readings[year] = _StatementCapital(
-                reference, version, issued, composition, scale, status, anchor_evidence
+                reference,
+                version,
+                issued,
+                composition,
+                scale,
+                status,
+                anchor_evidence,
+                payload,
             )
         return readings
 

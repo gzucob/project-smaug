@@ -4,8 +4,12 @@ The share count is the one number the statements never carry: BPA/BPP/DRE/DFC
 say nothing about how many shares exist. CVM publishes it in the FRE
 (*Formulário de Referência*), a yearly ZIP keyed by **CNPJ** rather than by the
 ``CD_CVM`` the statements use. Inside it, ``fre_cia_aberta_capital_social_*``
-lists each company's capital, so this source mirrors the paid-in row as filed —
-ordinary, preferred and total share counts, no arithmetic (that is Phase 2).
+lists each company's capital, so this source mirrors the paid-in, issued and
+subscribed rows as filed — ordinary, preferred and total share counts, no
+arithmetic (that is Phase 2). Paid-in is the count of shares in existence, but
+some companies stop filing it (Marfrig since the 2023 FRE), so which row stands
+for the company is the reader's judgement. Authorized capital is only a ceiling
+on future issuance and is not mirrored.
 
 Two real-world quirks are handled here:
   * pycvm's ``FREFile`` rejects the modern files (``BadDocument: unknown
@@ -68,9 +72,12 @@ TREASURY_MODULE = "CAPITAL_DFP"
 # the approval date and the share count on both sides of the event.
 CAPITAL_EVENT_MODULE = "CAPITAL_EVENT"
 
-# Of the three capital rows a company files (issued / subscribed / paid-in),
-# paid-in is the one that reflects shares actually in existence.
-_PAID_IN_CAPITAL = "Capital Integralizado"
+# The capital rows that count shares. ``Capital Autorizado`` is a ceiling on future
+# issuance, never a count, and stays out of the mirror.
+PAID_IN_CAPITAL = "Capital Integralizado"
+_MIRRORED_CAPITAL_TYPES = frozenset(
+    {PAID_IN_CAPITAL, "Capital Emitido", "Capital Subscrito"}
+)
 
 # The FRE CSVs are latin-1 and semicolon-separated, like every CVM open dataset.
 _ENCODING = "latin-1"
@@ -111,7 +118,7 @@ class CvmCapitalSource:
     """Fetch the capital composition for one ticker from CVM's yearly FRE file."""
 
     source = "cvm"
-    parser_identity = ParserIdentity("cvm.capital.csv", 2)
+    parser_identity = ParserIdentity("cvm.capital.csv", 3)
 
     def __init__(
         self,
@@ -171,8 +178,8 @@ class CvmCapitalSource:
         return f"fre_cia_aberta_capital_social_classe_acao_{self._year}.csv"
 
     async def fetch(self, ticker: str, module: str) -> Sequence[RawFetchResult]:
-        """Return every paid-in capital row ``ticker`` filed — one per amendment,
-        and one per approval date within an amendment.
+        """Return every capital row ``ticker`` filed — one per amendment, capital
+        type and approval date within an amendment.
 
         The mirror keeps all of them and picks none; the reader takes
         the highest ``version``, and within it the latest ``approval_date``. The FRE
@@ -202,7 +209,7 @@ class CvmCapitalSource:
                     "statement": module,
                     "reference_date": row["reference_date"],
                     "version": row["version"],
-                    # Two paid-in rows of the same version differ only by the capital
+                    # Two capital rows of the same version differ only by the capital
                     # event they record — so the event identifies the request (#86).
                     "capital_id": row["capital_id"],
                     "approval_date": row["approval_date"],
@@ -339,7 +346,7 @@ class CvmCapitalSource:
         )
 
     def _build_index(self, archive: Path) -> dict[str, list[dict[str, Any]]]:
-        """Index every paid-in capital row per wanted CNPJ (sync; runs in a thread).
+        """Index every share-counting capital row per wanted CNPJ (sync, in a thread).
 
         Every amendment is kept, not just the latest — the reader picks.
         """
@@ -369,7 +376,10 @@ class CvmCapitalSource:
                 )
                 for row in reader:
                     cnpj = row["CNPJ_Companhia"]
-                    if cnpj not in wanted or row["Tipo_Capital"] != _PAID_IN_CAPITAL:
+                    if (
+                        cnpj not in wanted
+                        or row["Tipo_Capital"] not in _MIRRORED_CAPITAL_TYPES
+                    ):
                         continue
                     index.setdefault(cnpj, []).append(
                         _to_payload(row, class_counts.get(_capital_key(row), []))

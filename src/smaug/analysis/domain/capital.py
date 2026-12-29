@@ -66,6 +66,37 @@ def filed_scale(
     return scale
 
 
+# How far apart two filings of the same share base may sit. This is a chosen bound,
+# not a CVM rule: across the 2020-2026 filings without paid-in capital, accepted
+# gaps end at 3.3% (MBRF3 2024) and the next one is 50% (KEPL3 2022, a split).
+# A bonus of up to about 5% would pass unnoticed.
+_SAME_BASE_TOLERANCE = Decimal("0.05")
+
+
+def statement_matches(filed_total: Decimal, statement_total: Decimal | None) -> bool:
+    """Whether a statement files ``filed_total``, up to its own rounding.
+
+    A total adds two class lines, so it may miss by one filed unit for each.
+    """
+    scale = filed_scale(filed_total, statement_total)
+    return (
+        scale is not None
+        and statement_total is not None
+        and abs(filed_total - statement_total * scale) <= 2 * scale
+    )
+
+
+def same_base_scale(
+    filed_total: Decimal, statement_total: Decimal | None
+) -> Decimal | None:
+    """The statement's scale, when both filings count the same share base."""
+    scale = filed_scale(filed_total, statement_total)
+    if scale is None or statement_total is None:
+        return None
+    gap = abs(filed_total - statement_total * scale)
+    return scale if gap <= filed_total * _SAME_BASE_TOLERANCE else None
+
+
 def outstanding_counts(
     issued: ShareCounts, composition: CapitalComposition | None
 ) -> ShareCounts | None:
