@@ -1668,9 +1668,7 @@ async def _run_ingest(
 
             async def artifact_observer(artifact: SourceArtifact) -> None:
                 await run_service.record_artifact(run_id, artifact.artifact_id)
-                await source_input_mirror.execute(
-                    LocalSourceInputReader(artifact.path, artifact=artifact)
-                )
+                await _mirror_identity_archive(source_input_mirror, artifact)
 
             artifact_store = _source_store(http, settings, observer=artifact_observer)
             companies = (
@@ -1782,6 +1780,18 @@ async def _run_ingest(
     return (
         0 if collection_succeeded(outcomes, allow_quarantined=allow_quarantined) else 1
     )
+
+
+async def _mirror_identity_archive(
+    mirror: MirrorSourceInputs, artifact: SourceArtifact
+) -> None:
+    """Copy whole only the archive that analysis reads row by row.
+
+    DFP, ITR and FRE filings reach the mirror through their own parsers. Copying
+    those archives too would add millions of unread rows to every snapshot.
+    """
+    if (artifact.source_url or "").startswith(f"{CVM_FCA_BASE_URL}/"):
+        await mirror.execute(LocalSourceInputReader(artifact.path, artifact=artifact))
 
 
 async def _universe(
