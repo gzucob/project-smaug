@@ -9,8 +9,8 @@ optional: what a bank files differs from a utility, and a missing input yields a
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from enum import StrEnum
@@ -531,6 +531,27 @@ class ShareCounts:
             return self.preferred
         plain = self.preferred - sum(subclasses, Decimal(0))
         return plain if plain > 0 else None
+
+    def for_listed(self, classes: Collection[PerShareClass]) -> ShareCounts:
+        """Read a lone "Classe A" or "Classe B" as PN when PN is what trades.
+
+        Companies with a single preferred class often label it in the FRE ledger
+        (Ferbasa files FESA4 as "Classe A"). Only a subclass holding every preferred
+        share is relabelled, and only when no named subclass is listed beside PN.
+        """
+        listed = set(classes) - {PerShareClass.ORDINARY}
+        subclasses = [
+            count
+            for count in (self.preferred_a, self.preferred_b, self.preferred_other)
+            if count is not None
+        ]
+        if (
+            listed != {PerShareClass.PREFERRED}
+            or self.preferred_other is not None
+            or subclasses != [self.preferred]
+        ):
+            return self
+        return replace(self, preferred_a=None, preferred_b=None)
 
 
 @dataclass(frozen=True, slots=True)

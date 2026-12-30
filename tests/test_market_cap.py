@@ -1,6 +1,9 @@
 """The market cap summed over a company's listed share classes."""
 
+from dataclasses import replace
 from decimal import Decimal
+
+import pytest
 
 from smaug.analysis.domain.financials import ShareCounts
 from smaug.analysis.domain.indicators import NullReason
@@ -68,6 +71,65 @@ def test_pna_without_a_class_specific_count_nulls_the_whole_cap() -> None:
         (ShareClass("BRSR5", ShareKind.PREFERRED),),
         ShareCounts(preferred=Decimal(203_909_636), total=Decimal(408_974_477)),
         {"BRSR5": Decimal(12)},
+    )
+
+    assert cap is None
+    assert reason is NullReason.MISSING_SHARE_COUNT
+
+
+@pytest.mark.parametrize("subclass", ["preferred_a", "preferred_b"])
+def test_a_lone_named_subclass_is_the_listed_pn(subclass: str) -> None:
+    # Ferbasa's 2019 FRE labels every preferred share "Classe A"; FESA4 is plain PN.
+    counts = replace(
+        ShareCounts(
+            common=Decimal(29_440_000),
+            preferred=Decimal(58_880_000),
+            total=Decimal(88_320_000),
+        ),
+        **{subclass: Decimal(58_880_000)},
+    )
+
+    cap, reason = capitalize(
+        (
+            ShareClass("FESA3", ShareKind.COMMON),
+            ShareClass("FESA4", ShareKind.PREFERRED),
+        ),
+        counts,
+        {"FESA3": Decimal(8), "FESA4": Decimal(5)},
+    )
+
+    assert cap == Decimal(29_440_000) * 8 + Decimal(58_880_000) * 5
+    assert reason is None
+
+
+@pytest.mark.parametrize(
+    ("symbols", "preferred_a", "preferred_b"),
+    [
+        # Celesc files two named classes: neither is the listed PN.
+        (("CLSC3", "CLSC4"), 100, 300),
+        # PNA is listed beside PN: relabelling would count its shares twice.
+        (("CELP3", "CELP4", "CELP5"), 400, None),
+    ],
+)
+def test_an_ambiguous_pn_keeps_the_cap_null(
+    symbols: tuple[str, ...], preferred_a: int, preferred_b: int | None
+) -> None:
+    cap, reason = capitalize(
+        tuple(
+            ShareClass(
+                symbol,
+                ShareKind.COMMON if symbol.endswith("3") else ShareKind.PREFERRED,
+            )
+            for symbol in symbols
+        ),
+        ShareCounts(
+            common=Decimal(600),
+            preferred=Decimal(400),
+            total=Decimal(1000),
+            preferred_a=Decimal(preferred_a),
+            preferred_b=None if preferred_b is None else Decimal(preferred_b),
+        ),
+        dict.fromkeys(symbols, Decimal(10)),
     )
 
     assert cap is None
