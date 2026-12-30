@@ -49,6 +49,7 @@ def capitalize(
     if counts is None:
         return None, count_null_reason or NullReason.MISSING_SHARE_COUNT
 
+    counts = counts.for_listed([item.per_share_class for item in classes])
     cap = Decimal(0)
     for share_class in classes:
         count = counts.of(share_class.per_share_class)

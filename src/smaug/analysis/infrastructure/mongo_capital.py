@@ -227,6 +227,14 @@ def _preferred_subclass_counts(
         return None, None, None
     preferred_a = counts.pop("PREFERENCIAL CLASSE A", None)
     preferred_b = counts.pop("PREFERENCIAL CLASSE B", None)
+    if (
+        preferred_a is None
+        and preferred_b is None
+        and list(counts.values()) == [aggregate]
+    ):
+        # One class outside A/B holding every preferred share is the company's PN
+        # under another name (Schulz files SHUL4 as "Classe U").
+        return None, None, None
     preferred_other = sum(counts.values(), Decimal(0)) or None
     return preferred_a, preferred_b, preferred_other
 

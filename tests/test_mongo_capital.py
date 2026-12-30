@@ -5,10 +5,13 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
+import pytest
+
 from smaug.analysis.domain.capital import BaseChange, RestatementStep, factor_at
 from smaug.analysis.domain.financials import ShareCounts
 from smaug.analysis.domain.indicators import NullReason
 from smaug.analysis.infrastructure.mongo_capital import MongoSharesReader
+from smaug.portfolio.domain.share_classes import PerShareClass
 from tests.fakes import fake_unit_composition_resolver
 
 
@@ -292,6 +295,42 @@ async def test_counts_preserve_the_fre_preferred_subclasses() -> None:
     assert counts is not None
     assert counts.preferred_a == Decimal(1_373_091)
     assert counts.preferred_b == Decimal(202_536_545)
+
+
+@pytest.mark.parametrize(
+    ("ledger", "expected"),
+    [
+        ((("U", 400),), Decimal(400)),
+        # Two unlisted classes: which one trades as PN is not filed.
+        ((("C", 100), ("S", 300)), None),
+        ((("E", 12),), Decimal(388)),
+    ],
+)
+async def test_a_lone_class_outside_a_and_b_is_the_plain_pn(
+    ledger: tuple[tuple[str, int], ...], expected: Decimal | None
+) -> None:
+    reader = MongoSharesReader(
+        FakeCollection(
+            [
+                _doc(
+                    "SHUL4",
+                    2021,
+                    1_000,
+                    common=600,
+                    preferred=400,
+                    share_class_counts=[
+                        {"share_class": f"Preferencial Classe {name}", "shares": shares}
+                        for name, shares in ledger
+                    ],
+                )
+            ]
+        )
+    )
+
+    counts = await reader.counts("SHUL4", 2021)
+
+    assert counts is not None
+    assert counts.of(PerShareClass.PREFERRED) == expected
 
 
 async def test_counts_are_served_for_a_unit_ticker() -> None:

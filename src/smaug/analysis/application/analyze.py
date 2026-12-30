@@ -247,6 +247,8 @@ def _class_market_values(
 ) -> tuple[ClassMarketValue, ...]:
     """Build the persisted class-by-class market-cap ledger."""
     by_symbol = {mapping.symbol: mapping for mapping in mappings}
+    if counts is not None:
+        counts = counts.for_listed([item.per_share_class for item in classes])
     values: list[ClassMarketValue] = []
     for share_class in classes:
         mapping = by_symbol.get(share_class.symbol)
